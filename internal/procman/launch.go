@@ -33,6 +33,7 @@ var launchers = map[string]launcher{
 	store.KindGitvelo:  {prepare: prepareGitvelo},
 	store.KindVSCode:   {prepare: prepareVSCode},
 	store.KindVSCodium: {prepare: prepareVSCodium},
+	store.KindDeepseek: {prepare: prepareDeepseek},
 	store.KindCustom:   {prepare: prepareCustom},
 }
 

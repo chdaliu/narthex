@@ -51,6 +51,13 @@ const (
 	// KindVSCodium launches the VSCodium web server (`codium serve-web`).
 	// Kept separate from KindVSCode so both can run at the same time.
 	KindVSCodium = "vscodium"
+	// KindDeepseek launches the DeepSeek Harness web UI (`dsh web`). The
+	// CLI only accepts concrete interface literals (wildcards are rejected),
+	// so the child always binds loopback behind the narthex gateway.
+	KindDeepseek = "deepseek"
+	// DefaultDeepseekGatewayPort is the fixed port the narthex DeepSeek
+	// Harness reverse-proxy gateway binds by default.
+	DefaultDeepseekGatewayPort = 26102
 	// KindCustom launches a user-defined command. Unlike the built-in kinds,
 	// any number of custom cards may exist (they are identified by ID).
 	KindCustom = "custom"
@@ -190,6 +197,18 @@ type VscodiumConfig struct {
 	DataDir string `json:"dataDir,omitempty"`
 }
 
+// DeepseekConfig controls how the DeepSeek Harness web UI is spawned.
+type DeepseekConfig struct {
+	// PortRange is the range a free port is picked from for the dsh web
+	// server. The child always binds 127.0.0.1 (dsh rejects wildcards), so
+	// the port is reached through the narthex gateway only.
+	PortRange [2]int `json:"portRange"`
+	// GatewayPort is the fixed local port the narthex reverse-proxy gateway
+	// for DeepSeek Harness binds, so the card "Open" URL stays stable across
+	// restarts. When it is occupied a free port is picked instead.
+	GatewayPort int `json:"gatewayPort,omitempty"`
+}
+
 // CustomConfig controls user-defined custom cards.
 type CustomConfig struct {
 	// Hostname is the listen address proposed to custom apps via the
@@ -225,6 +244,8 @@ type Config struct {
 	Vscode VscodeConfig `json:"vscode"`
 	// Vscodium controls the VSCodium web server card.
 	Vscodium VscodiumConfig `json:"vscodium"`
+	// Deepseek controls the DeepSeek Harness web UI card.
+	Deepseek DeepseekConfig `json:"deepseek"`
 	// Custom controls user-defined custom cards.
 	Custom CustomConfig `json:"custom"`
 	// Language selects the UI and CLI language: en (default), zh-CN, zh-TW.
@@ -280,6 +301,10 @@ func DefaultConfig() *Config {
 		Vscodium: VscodiumConfig{
 			Hostname:  "0.0.0.0",
 			PortRange: [2]int{4700, 4899},
+		},
+		Deepseek: DeepseekConfig{
+			PortRange:   [2]int{4900, 5099},
+			GatewayPort: DefaultDeepseekGatewayPort,
 		},
 		Custom: CustomConfig{
 			Hostname:         "0.0.0.0",
@@ -389,6 +414,12 @@ func LoadConfig(path string) (*Config, error) {
 	}
 	if c.Vscodium.PortRange == [2]int{0, 0} {
 		c.Vscodium.PortRange = def.Vscodium.PortRange
+	}
+	if c.Deepseek.PortRange == [2]int{0, 0} {
+		c.Deepseek.PortRange = def.Deepseek.PortRange
+	}
+	if c.Deepseek.GatewayPort == 0 {
+		c.Deepseek.GatewayPort = def.Deepseek.GatewayPort
 	}
 	if c.Custom.Hostname == "" {
 		c.Custom.Hostname = def.Custom.Hostname
@@ -538,7 +569,7 @@ func LoadState(path string) (*State, error) {
 			kept = append(kept, c)
 			continue
 		}
-		if c.Kind != KindComfyUI && c.Kind != KindOpencode && c.Kind != KindMdbook && c.Kind != KindGitvelo && c.Kind != KindVSCode && c.Kind != KindVSCodium {
+		if c.Kind != KindComfyUI && c.Kind != KindOpencode && c.Kind != KindMdbook && c.Kind != KindGitvelo && c.Kind != KindVSCode && c.Kind != KindVSCodium && c.Kind != KindDeepseek {
 			continue
 		}
 		if seenKind[c.Kind] {

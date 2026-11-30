@@ -57,7 +57,7 @@ func (s *Service) HandleCreateCard(w http.ResponseWriter, r *http.Request) {
 	if kind == "" {
 		kind = store.KindComfyUI
 	}
-	if kind != store.KindComfyUI && kind != store.KindOpencode && kind != store.KindMdbook && kind != store.KindGitvelo && kind != store.KindVSCode && kind != store.KindVSCodium && kind != store.KindCustom {
+	if kind != store.KindComfyUI && kind != store.KindOpencode && kind != store.KindMdbook && kind != store.KindGitvelo && kind != store.KindVSCode && kind != store.KindVSCodium && kind != store.KindDeepseek && kind != store.KindCustom {
 		s.writeError(w, http.StatusBadRequest, "err.kindUnsupported", kind)
 		return
 	}
@@ -366,6 +366,17 @@ func (s *Service) startCardLocked(card *store.Card, reqHost string) (CardView, s
 	if card.Kind == store.KindCustom && card.Custom != nil && card.Custom.WorkDir != "" {
 		dir = store.ExpandPath(s.Dir, card.Custom.WorkDir)
 	}
+	if card.Kind == store.KindDeepseek {
+		// dsh prints a fresh launch token on every start; record where the
+		// log ends so the gateway never reads the previous process's token.
+		logPath := filepath.Join(s.Dir, store.LogsDir, card.ID+".log")
+		var offset int64
+		if st, err := os.Stat(logPath); err == nil {
+			offset = st.Size()
+		}
+		s.deepseekLogOffsets[card.ID] = offset
+		delete(s.deepseekTokens, card.ID)
+	}
 	spec := procman.StartSpec{
 		Card:   *card,
 		Dir:    dir,
@@ -410,6 +421,8 @@ func (s *Service) HandleStopCard(w http.ResponseWriter, r *http.Request) {
 	card.PID = 0
 	card.Port = 0
 	card.StartedAt = 0
+	delete(s.deepseekTokens, card.ID)
+	delete(s.deepseekLogOffsets, card.ID)
 	if err := s.save(); err != nil {
 		s.writeError(w, http.StatusInternalServerError, "err.saveFailed", err.Error())
 		return
@@ -449,6 +462,17 @@ func (s *Service) gitveloRunningLocked() bool {
 	return false
 }
 
+// deepseekRunningLocked reports whether the DeepSeek Harness card currently
+// has a live instance. Caller holds s.mu.
+func (s *Service) deepseekRunningLocked() bool {
+	for _, c := range s.State.Cards {
+		if c.Kind == store.KindDeepseek {
+			return s.Backend.Status(c.Kind, c.PID, c.Port).Alive
+		}
+	}
+	return false
+}
+
 // appInstalled reports whether the desktop app for kind is installed on
 // this machine with a usable install. comfyui additionally needs at least
 // one managed ComfyUI install (its code directory) to start a server;
@@ -468,6 +492,8 @@ func (s *Service) appInstalled(kind string) bool {
 		return s.VscodeBin() != ""
 	case store.KindVSCodium:
 		return s.VscodiumBin() != ""
+	case store.KindDeepseek:
+		return s.DeepseekBin() != ""
 	case store.KindCustom:
 		// Custom cards need no detection: the user supplies the program.
 		return true
@@ -487,7 +513,7 @@ func (s *Service) installDir(kind, cardDir string) string {
 		}
 	case store.KindMdbook:
 		return cardDir
-	case store.KindOpencode, store.KindVSCode, store.KindVSCodium:
+	case store.KindOpencode, store.KindVSCode, store.KindVSCodium, store.KindDeepseek:
 		if home, err := os.UserHomeDir(); err == nil {
 			return home
 		}
@@ -536,6 +562,8 @@ func kindLabel(kind string) string {
 		return "VS Code"
 	case store.KindVSCodium:
 		return "VSCodium"
+	case store.KindDeepseek:
+		return "DeepSeek Harness"
 	case store.KindCustom:
 		return "Custom"
 	}
@@ -568,6 +596,8 @@ func defaultIcon(icon, kind string) string {
 			return "code"
 		case store.KindVSCodium:
 			return "code"
+		case store.KindDeepseek:
+			return "sparkles"
 		case store.KindCustom:
 			return "rocket"
 		}

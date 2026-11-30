@@ -20,6 +20,9 @@ func TestDefaultConfig(t *testing.T) {
 	if c.SessionTTLHours != 720 {
 		t.Fatalf("default session TTL = %d, want 720", c.SessionTTLHours)
 	}
+	if c.Deepseek.PortRange != [2]int{4900, 5099} || c.Deepseek.GatewayPort != DefaultDeepseekGatewayPort {
+		t.Fatalf("default deepseek config = %+v", c.Deepseek)
+	}
 }
 
 func TestExpandPath(t *testing.T) {
@@ -79,6 +82,9 @@ func TestLoadConfigNormalizesEmpty(t *testing.T) {
 	if c.SessionTTLHours != 720 {
 		t.Fatalf("empty session TTL should normalize to 720: %d", c.SessionTTLHours)
 	}
+	if c.Deepseek.PortRange != [2]int{4900, 5099} || c.Deepseek.GatewayPort != DefaultDeepseekGatewayPort {
+		t.Fatalf("empty deepseek config should be normalized: %+v", c.Deepseek)
+	}
 }
 
 func TestLoadConfigMissing(t *testing.T) {
@@ -109,6 +115,24 @@ func TestStateRoundtrip(t *testing.T) {
 	}
 	if len(got.Cards) != 1 || got.Cards[0].PID != 42 || got.Cards[0].Name != "P" {
 		t.Fatalf("roundtrip mismatch: %+v", got.Cards)
+	}
+}
+
+func TestLoadStateKeepsDeepseekCard(t *testing.T) {
+	path := filepath.Join(t.TempDir(), StateFile)
+	s := &State{Cards: []Card{
+		{ID: "d1", Kind: KindDeepseek},
+		{ID: "d2", Kind: KindDeepseek},
+	}}
+	if err := SaveState(path, s); err != nil {
+		t.Fatal(err)
+	}
+	got, err := LoadState(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Cards) != 1 || got.Cards[0].Kind != KindDeepseek {
+		t.Fatalf("deepseek kind should be kept once, got %+v", got.Cards)
 	}
 }
 

@@ -338,6 +338,21 @@ autostart 參數:
 		ZHCN: "请先停止 GitVelo 卡片再切换反向代理(启动模式会随之改变)",
 		ZHTW: "請先停止 GitVelo 卡片再切換反向代理(啟動模式會隨之改變)",
 	},
+	"err.deepseekGatewayUnavailable": {
+		EN:   "DeepSeek Harness is not running",
+		ZHCN: "DeepSeek Harness 未运行",
+		ZHTW: "DeepSeek Harness 未執行",
+	},
+	"gateway.deepseekStoppedTitle": {
+		EN:   "DeepSeek Harness is not running",
+		ZHCN: "DeepSeek Harness 未运行",
+		ZHTW: "DeepSeek Harness 未執行",
+	},
+	"gateway.deepseekStoppedBody": {
+		EN:   "The DeepSeek Harness service has stopped. Returning to the Narthex dashboard...",
+		ZHCN: "DeepSeek Harness 服务已停止,正在返回 Narthex 面板...",
+		ZHTW: "DeepSeek Harness 服務已停止,正在返回 Narthex 面板...",
+	},
 	"gateway.customStoppedTitle": {
 		EN:   "custom app is not running",
 		ZHCN: "自定义应用未运行",
@@ -544,6 +559,11 @@ autostart 參數:
 		EN:   "GitVelo gateway on %s",
 		ZHCN: "GitVelo 网关监听 %s",
 		ZHTW: "GitVelo 閘道監聽 %s",
+	},
+	"msg.deepseekGateway": {
+		EN:   "DeepSeek Harness gateway on %s",
+		ZHCN: "DeepSeek Harness 网关监听 %s",
+		ZHTW: "DeepSeek Harness 閘道監聽 %s",
 	},
 	"msg.vscodeToken": {
 		EN:   "VS Code web connection token (shown on the VS Code card): %s",

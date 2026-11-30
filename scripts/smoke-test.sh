@@ -156,6 +156,59 @@ exit 0
 SHIM
 chmod +x "$TMP/bin/codium"
 
+# Fake `dsh` CLI: mimics `dsh web` by printing the launch URL and serving a
+# minimal authenticated UI (token exchange -> cookie, Origin-fenced /api).
+# It dumps its argv so the test can assert the loopback/no-open startup shape.
+cat > "$TMP/bin/dsh" <<'SHIM'
+#!/bin/sh
+if [ -n "$DSH_ARGS_FILE" ]; then
+  printf '%s\n' "$@" > "$DSH_ARGS_FILE"
+fi
+port=4900
+prev=
+for a in "$@"; do
+  if [ "$prev" = "--port" ]; then port=$a; fi
+  prev=$a
+done
+TOKEN=0123456789abcdefghijklmnopqrstuvwxyzABCDEFG
+echo "dsh web: http://127.0.0.1:$port/?token=$TOKEN"
+exec python3 - "$port" "$TOKEN" <<'PY'
+import http.server, sys, urllib.parse
+port, token = int(sys.argv[1]), sys.argv[2]
+class H(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+    def do_GET(self):
+        u = urllib.parse.urlparse(self.path)
+        cookie = self.headers.get("Cookie", "")
+        if u.path == "/":
+            if urllib.parse.parse_qs(u.query).get("token") == [token]:
+                self.send_response(303)
+                self.send_header("Location", "./")
+                self.send_header("Set-Cookie", "dsh-auth-smoke=ok; Path=/; HttpOnly")
+                self.end_headers()
+            elif "dsh-auth-smoke=ok" in cookie:
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b"harness")
+            else:
+                self.send_response(401)
+                self.end_headers()
+                self.wfile.write(b"connect")
+        elif u.path == "/api/ping":
+            bad = bool(self.headers.get("Origin")) or "narthex_session" in cookie
+            self.send_response(403 if bad else 200)
+            self.end_headers()
+            if not bad:
+                self.wfile.write(b"ok")
+        else:
+            self.send_response(404)
+            self.end_headers()
+http.server.HTTPServer(("127.0.0.1", port), H).serve_forever()
+PY
+SHIM
+chmod +x "$TMP/bin/dsh"
+
 # A recognized mdBook project plus a configured project directory.
 MDBOOK_BOOKS="$TMP/mdbook-books"
 mkdir -p "$MDBOOK_BOOKS/guide/src"
@@ -214,7 +267,7 @@ kill "$AUTO_PID" 2>/dev/null || true
 wait "$AUTO_PID" 2>/dev/null || true
 
 echo "== serve =="
-OC_ENV_FILE="$TMP/opencode-env.txt" GV_ARGS_FILE="$TMP/gitvelo-args.txt" PATH="$TMP/bin:$PATH" NARTHEX_COMFY_APP_DIR="$COMFYAPP" NARTHEX_COMFY_DESKTOP_DIR="$COMFYDESK" NARTHEX_MDBOOK_BIN="$TMP/bin/mdbook" NARTHEX_VSCODE_BIN="$TMP/bin/code" NARTHEX_VSCODIUM_BIN="$TMP/bin/codium" "$BIN" serve --config "$CFG" --port "$PORT" >"$TMP/server.log" 2>&1 &
+OC_ENV_FILE="$TMP/opencode-env.txt" GV_ARGS_FILE="$TMP/gitvelo-args.txt" DSH_ARGS_FILE="$TMP/dsh-args.txt" PATH="$TMP/bin:$PATH" NARTHEX_COMFY_APP_DIR="$COMFYAPP" NARTHEX_COMFY_DESKTOP_DIR="$COMFYDESK" NARTHEX_MDBOOK_BIN="$TMP/bin/mdbook" NARTHEX_VSCODE_BIN="$TMP/bin/code" NARTHEX_VSCODIUM_BIN="$TMP/bin/codium" NARTHEX_DEEPSEEK_BIN="$TMP/bin/dsh" "$BIN" serve --config "$CFG" --port "$PORT" >"$TMP/server.log" 2>&1 &
 SRV_PID=$!
 for _ in $(seq 1 40); do
   curl -fsS "http://127.0.0.1:$PORT/api/session" >/dev/null 2>&1 && break
@@ -253,7 +306,9 @@ assert apps['gitvelo']['label'] == 'GitVelo', apps
 assert apps['vscode']['installed'] is True, apps
 assert apps['vscode']['label'] == 'VS Code', apps
 assert apps['vscodium']['installed'] is True, apps
-assert apps['vscodium']['label'] == 'VSCodium', apps"
+assert apps['vscodium']['label'] == 'VSCodium', apps
+assert apps['deepseek']['installed'] is True, apps
+assert apps['deepseek']['label'] == 'DeepSeek Harness', apps"
 
 echo "== language switch =="
 curl -fsS -b "$COOKIE" "http://127.0.0.1:$PORT/api/meta" | python3 -c 'import sys,json;assert json.load(sys.stdin)["lang"]=="en","default lang should be en"'
@@ -402,7 +457,6 @@ curl -fsS -b "$COOKIE" -X DELETE "http://127.0.0.1:$PORT/api/cards/$ID" >/dev/nu
 echo "== gitvelo card =="
 GV_PORT=$(curl -fsS -b "$COOKIE" "http://127.0.0.1:$PORT/api/meta" | python3 -c 'import sys,json;print(json.load(sys.stdin)["gitveloGatewayPort"])')
 [ -n "$GV_PORT" ] || fail "meta should expose gitveloGatewayPort"
-GV_URL="http://127.0.0.1:$GV_PORT/"
 CARD=$(curl -fsS -b "$COOKIE" -H 'Content-Type: application/json' \
   -d '{"kind":"gitvelo"}' "http://127.0.0.1:$PORT/api/cards")
 ID=$(python3 -c "import sys,json;print(json.loads(sys.argv[1])['id'])" "$CARD")
@@ -418,8 +472,10 @@ for _ in $(seq 1 40); do
   sleep 0.5
 done
 [ "$RUN" = "yes" ] || { echo "$STATUS"; fail "gitvelo did not become running"; }
-# Proxy mode (the default) runs the server with --no-auth on loopback and
-# points the "Open" URL at the narthex gateway.
+# The gateway may fall back to a free port when the configured one is
+# occupied (e.g. another narthex instance); use the card's actual URL.
+GV_URL=$(echo "$STATUS" | python3 -c "import sys,json;c=[x for x in json.load(sys.stdin)['cards'] if x['id']=='$ID'][0];print(c['url'])")
+echo "$GV_URL" | python3 -c "import sys,re;assert re.match(r'^http://127\.0\.0\.1:\d+/$', sys.stdin.read().strip()), '$GV_URL'"
 for _ in $(seq 1 20); do [ -s "$TMP/gitvelo-args.txt" ] && break; sleep 0.25; done
 GV_ARGS=$(tr '\n' ' ' < "$TMP/gitvelo-args.txt")
 echo "$GV_ARGS" | grep -q -- "--no-auth" || fail "proxy-mode gitvelo args missing --no-auth: $GV_ARGS"
@@ -465,6 +521,47 @@ curl -fsS -b "$COOKIE" -X POST "http://127.0.0.1:$PORT/api/cards/$ID/stop" >/dev
 curl -fsS -b "$COOKIE" -X PATCH -H 'Content-Type: application/json' \
   -d '{"proxy":true}' "http://127.0.0.1:$PORT/api/cards/$ID" >/dev/null || fail "gitvelo proxy-on patch failed"
 curl -fsS -b "$COOKIE" -X DELETE "http://127.0.0.1:$PORT/api/cards/$ID" >/dev/null || fail "gitvelo delete failed"
+
+echo "== deepseek card =="
+DS_PORT=$(curl -fsS -b "$COOKIE" "http://127.0.0.1:$PORT/api/meta" | python3 -c 'import sys,json;print(json.load(sys.stdin)["deepseekGatewayPort"])')
+[ -n "$DS_PORT" ] || fail "meta should expose deepseekGatewayPort"
+CARD=$(curl -fsS -b "$COOKIE" -H 'Content-Type: application/json' \
+  -d '{"kind":"deepseek"}' "http://127.0.0.1:$PORT/api/cards")
+ID=$(python3 -c "import sys,json;print(json.loads(sys.argv[1])['id'])" "$CARD")
+[ -n "$ID" ] || fail "no deepseek card id in response"
+echo "$CARD" | python3 -c 'import sys,json;c=json.load(sys.stdin);assert c["kind"]=="deepseek" and c["icon"]=="sparkles" and c["name"]=="DeepSeek Harness",c'
+rm -f "$TMP/dsh-args.txt"
+curl -fsS -b "$COOKIE" -X POST "http://127.0.0.1:$PORT/api/cards/$ID/start" >/dev/null || fail "deepseek start failed"
+RUN="no"
+for _ in $(seq 1 40); do
+  STATUS=$(curl -fsS -b "$COOKIE" "http://127.0.0.1:$PORT/api/cards")
+  RUN=$(echo "$STATUS" | python3 -c "import sys,json;c=[x for x in json.load(sys.stdin)['cards'] if x['id']=='$ID'][0];print('yes' if c['running'] and c['healthy'] else 'no')")
+  [ "$RUN" = "yes" ] && break
+  sleep 0.5
+done
+[ "$RUN" = "yes" ] || { echo "$STATUS"; fail "deepseek did not become running"; }
+DS_URL=$(echo "$STATUS" | python3 -c "import sys,json;c=[x for x in json.load(sys.stdin)['cards'] if x['id']=='$ID'][0];print(c['url'])")
+echo "$DS_URL" | python3 -c "import sys,re;assert re.match(r'^http://127\.0\.0\.1:\d+/$', sys.stdin.read().strip()), '$DS_URL'"
+for _ in $(seq 1 20); do [ -s "$TMP/dsh-args.txt" ] && break; sleep 0.25; done
+DSH_ARGS=$(tr '\n' ' ' < "$TMP/dsh-args.txt")
+echo "$DSH_ARGS" | grep -q -- "web --host 127.0.0.1" || fail "deepseek should bind loopback: $DSH_ARGS"
+echo "$DSH_ARGS" | grep -q -- "--no-open" || fail "deepseek args missing --no-open: $DSH_ARGS"
+echo "$STATUS" | python3 -c "import sys,json;c=[x for x in json.load(sys.stdin)['cards'] if x['id']=='$ID'][0];assert c['url']=='$DS_URL',c"
+code=$(curl -s -o /dev/null -w '%{http_code}' "$DS_URL")
+[ "$code" = "302" ] || fail "unauthenticated deepseek gateway should redirect, got $code"
+# The gateway injects the per-process launch token, so following the
+# sign-in redirect with a cookie jar lands on the app without a login page.
+cp "$COOKIE" "$TMP/ds-cookies.txt"
+code=$(curl -s -o /dev/null -w '%{http_code}' -b "$TMP/ds-cookies.txt" -c "$TMP/ds-cookies.txt" -L "$DS_URL")
+[ "$code" = "200" ] || fail "authenticated deepseek gateway should proxy, got $code"
+# dsh's browser-trust fence rejects a foreign Origin; the gateway strips it.
+code=$(curl -s -o /dev/null -w '%{http_code}' -b "$TMP/ds-cookies.txt" -H "Origin: $DS_URL" "$DS_URL/api/ping")
+[ "$code" = "200" ] || fail "deepseek gateway should strip Origin, got $code"
+curl -fsS -b "$COOKIE" -X POST "http://127.0.0.1:$PORT/api/cards/$ID/stop" >/dev/null || fail "deepseek stop failed"
+code=$(curl -s -o /dev/null -w '%{http_code}' -b "$COOKIE" "$DS_URL")
+[ "$code" = "503" ] || fail "deepseek gateway after stop should serve a stopped page, got $code"
+curl -s -b "$COOKIE" "$DS_URL" | grep -q "DeepSeek Harness" || fail "deepseek stopped page missing app name"
+curl -fsS -b "$COOKIE" -X DELETE "http://127.0.0.1:$PORT/api/cards/$ID" >/dev/null || fail "deepseek delete failed"
 
 echo "== mdbook projects API =="
 curl -fsS -b "$COOKIE" "http://127.0.0.1:$PORT/api/mdbook/projects" | python3 -c "

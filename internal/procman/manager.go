@@ -77,6 +77,9 @@ type Manager struct {
 	// VscodiumMachineSettingsFile is the VSCodium equivalent of
 	// VscodeMachineSettingsFile, independent from it.
 	VscodiumMachineSettingsFile string
+	// DeepseekPortRange is the range a free port is picked from for the
+	// DeepSeek Harness web server (always bound to loopback).
+	DeepseekPortRange [2]int
 	// CustomHostname is the listen address proposed to custom apps via the
 	// {host} placeholder when the card opens directly.
 	CustomHostname string

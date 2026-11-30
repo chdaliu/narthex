@@ -121,6 +121,20 @@ func (s *Server) GitveloGatewayHandler() http.Handler {
 	return gateway.GitveloHandler(s.cfg, s.svc.Lang, s.svc.GitveloGatewayTarget)
 }
 
+// DeepseekGatewayHandler returns the DeepSeek Harness reverse-proxy handler.
+// dsh serves its SPA from root-absolute paths, binds loopback only and gates
+// the first index request with a per-process launch token, so a dedicated
+// narthex listener injects the token and authenticates the visitor.
+func (s *Server) DeepseekGatewayHandler() http.Handler {
+	return gateway.DeepseekHandler(s.cfg, s.svc.Lang, func() (gateway.DeepseekTarget, bool) {
+		addr, token, ok := s.svc.DeepseekGatewayTarget()
+		if !ok {
+			return gateway.DeepseekTarget{}, false
+		}
+		return gateway.DeepseekTarget{Addr: addr, Token: token}, true
+	})
+}
+
 func (s *Server) authMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if _, ok := auth.Verify(s.cfg.SessionSecret, cookieValue(r)); !ok {

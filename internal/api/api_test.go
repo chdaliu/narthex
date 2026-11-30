@@ -156,6 +156,12 @@ func gitveloInstalled(s *api.Service) {
 	s.GitveloBin = func() string { return "/usr/bin/gitvelo" }
 }
 
+// deepseekInstalled configures the DeepSeek Harness detection seam so the
+// dsh web UI kind is reported as installed.
+func deepseekInstalled(s *api.Service) {
+	s.DeepseekBin = func() string { return "/usr/bin/dsh" }
+}
+
 func newTestEnv(t *testing.T) *testEnv {
 	t.Helper()
 	return newTestEnvWith(t, nil)
@@ -531,6 +537,7 @@ func TestCardRequiresInstalledApp(t *testing.T) {
 		s.MdbookBin = func() string { return "" }
 		s.VscodeBin = func() string { return "" }
 		s.VscodiumBin = func() string { return "" }
+		s.DeepseekBin = func() string { return "" }
 	})
 	cookie := loginCookie(t, env.base, testPassword)
 
@@ -551,6 +558,10 @@ func TestCardRequiresInstalledApp(t *testing.T) {
 	if res.StatusCode != http.StatusBadRequest {
 		t.Fatalf("create vscodium without app = %d, want 400 (%v)", res.StatusCode, m)
 	}
+	res, m = doReq(t, "POST", env.base+"/api/cards", cookie, map[string]string{"kind": "deepseek"})
+	if res.StatusCode != http.StatusBadRequest {
+		t.Fatalf("create deepseek without app = %d, want 400 (%v)", res.StatusCode, m)
+	}
 
 	// The meta reports the apps as not installed, so the UI hides them.
 	res, m = doReq(t, "GET", env.base+"/api/meta", cookie, nil)
@@ -570,6 +581,10 @@ func TestCardRequiresInstalledApp(t *testing.T) {
 	cd, _ := apps["vscodium"].(map[string]any)
 	if cd == nil || cd["installed"] != false {
 		t.Fatalf("meta apps.vscodium = %v", apps)
+	}
+	dsh, _ := apps["deepseek"].(map[string]any)
+	if dsh == nil || dsh["installed"] != false {
+		t.Fatalf("meta apps.deepseek = %v", apps)
 	}
 }
 
@@ -832,11 +847,12 @@ func TestMetaAppReasons(t *testing.T) {
 			s.MdbookBin = func() string { return "" }
 			s.VscodeBin = func() string { return "" }
 			s.VscodiumBin = func() string { return "" }
+			s.DeepseekBin = func() string { return "" }
 		})
 		cookie := loginCookie(t, env.base, testPassword)
 		_, m := doReq(t, "GET", env.base+"/api/meta", cookie, nil)
 		apps, _ := m["apps"].(map[string]any)
-		for _, k := range []string{"comfyui", "opencode", "mdbook", "vscode", "vscodium"} {
+		for _, k := range []string{"comfyui", "opencode", "mdbook", "vscode", "vscodium", "deepseek"} {
 			a, _ := apps[k].(map[string]any)
 			if a["installed"] != false || a["reason"] != "add.reason.notInstalled" {
 				t.Fatalf("%s reason = %v", k, a)
@@ -1453,6 +1469,23 @@ func TestSettingsGatewayPort(t *testing.T) {
 	if m["gitveloGatewayPort"] != float64(gvWant) {
 		t.Fatalf("meta gitveloGatewayPort = %v, want %d", m["gitveloGatewayPort"], gvWant)
 	}
+
+	// The DeepSeek Harness gateway port is independent too.
+	for _, bad := range []int{0, 70000, 9090} {
+		res, _ := doReq(t, "POST", env.base+"/api/settings", cookie, map[string]any{"deepseekGatewayPort": bad})
+		if res.StatusCode != http.StatusBadRequest {
+			t.Fatalf("deepseekGatewayPort %d = %d, want 400", bad, res.StatusCode)
+		}
+	}
+	dsWant := freePort(t)
+	res, m = doReq(t, "POST", env.base+"/api/settings", cookie, map[string]any{"deepseekGatewayPort": dsWant})
+	if res.StatusCode != http.StatusOK || m["deepseekGatewayPort"] != float64(dsWant) {
+		t.Fatalf("set deepseekGatewayPort = %d %v", res.StatusCode, m)
+	}
+	res, m = doReq(t, "GET", env.base+"/api/meta", cookie, nil)
+	if m["deepseekGatewayPort"] != float64(dsWant) {
+		t.Fatalf("meta deepseekGatewayPort = %v, want %d", m["deepseekGatewayPort"], dsWant)
+	}
 }
 
 func TestAutostartAPI(t *testing.T) {
@@ -1852,6 +1885,66 @@ func TestVscodiumCard(t *testing.T) {
 	}
 }
 
+func TestDeepseekCard(t *testing.T) {
+	gwWant := freePort(t)
+	var svcRef *api.Service
+	env := newTestEnvFull(t, func(cfg *store.Config) {
+		cfg.Deepseek.GatewayPort = gwWant
+	}, func(s *api.Service) {
+		deepseekInstalled(s)
+		svcRef = s
+		s.DeepseekGatewayHandler = func() http.Handler { return http.NotFoundHandler() }
+	})
+	cookie := loginCookie(t, env.base, testPassword)
+
+	res, m := doReq(t, "GET", env.base+"/api/meta", cookie, nil)
+	apps, _ := m["apps"].(map[string]any)
+	ds, _ := apps["deepseek"].(map[string]any)
+	if ds == nil || ds["installed"] != true || ds["label"] != "DeepSeek Harness" {
+		t.Fatalf("meta apps.deepseek = %v", apps)
+	}
+	if m["deepseekGatewayPort"] != float64(gwWant) {
+		t.Fatalf("meta deepseekGatewayPort = %v, want %d", m["deepseekGatewayPort"], gwWant)
+	}
+
+	res, m = doReq(t, "POST", env.base+"/api/cards", cookie, map[string]string{"kind": "deepseek"})
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("create deepseek = %d %v", res.StatusCode, m)
+	}
+	if m["kind"] != "deepseek" || m["name"] != "DeepSeek Harness" || m["icon"] != "sparkles" {
+		t.Fatalf("deepseek defaults = %v", m)
+	}
+	if svcRef.DeepseekGatewayPort != gwWant {
+		t.Fatalf("deepseek gateway port after create = %d, want %d", svcRef.DeepseekGatewayPort, gwWant)
+	}
+	id := cardID(t, m)
+
+	home, _ := os.UserHomeDir()
+	res, m = doReq(t, "POST", env.base+"/api/cards/"+id+"/start", cookie, nil)
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("start deepseek = %d %v", res.StatusCode, m)
+	}
+	calls := env.backend.startCalls()
+	if len(calls) != 1 || calls[0] != "deepseek|"+home+"|"+id {
+		t.Fatalf("deepseek start calls = %v", calls)
+	}
+	if want := fmt.Sprintf("http://127.0.0.1:%d/", gwWant); m["url"] != want {
+		t.Fatalf("deepseek url = %v, want %v", m["url"], want)
+	}
+
+	res, _ = doReq(t, "POST", env.base+"/api/cards/"+id+"/stop", cookie, nil)
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("stop deepseek = %d", res.StatusCode)
+	}
+	if svcRef.DeepseekGatewayPort != gwWant {
+		t.Fatalf("deepseek gateway after stop = %d, want %d (must stay bound)", svcRef.DeepseekGatewayPort, gwWant)
+	}
+	res, _ = doReq(t, "DELETE", env.base+"/api/cards/"+id, cookie, nil)
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("delete deepseek = %d", res.StatusCode)
+	}
+}
+
 func TestMetaAppsIncludesNewKinds(t *testing.T) {
 	root := t.TempDir()
 	booksDir := filepath.Join(root, "books")
@@ -1863,6 +1956,7 @@ func TestMetaAppsIncludesNewKinds(t *testing.T) {
 		vscodeInstalled(s)
 		vscodiumInstalled(s)
 		gitveloInstalled(s)
+		deepseekInstalled(s)
 	})
 	cookie := loginCookie(t, env.base, testPassword)
 	res, m := doReq(t, "GET", env.base+"/api/meta", cookie, nil)
@@ -1871,7 +1965,7 @@ func TestMetaAppsIncludesNewKinds(t *testing.T) {
 	}
 	apps, _ := m["apps"].(map[string]any)
 	for kind, want := range map[string]bool{
-		"comfyui": true, "opencode": true, "mdbook": true, "gitvelo": true, "vscode": true, "vscodium": true,
+		"comfyui": true, "opencode": true, "mdbook": true, "gitvelo": true, "vscode": true, "vscodium": true, "deepseek": true,
 	} {
 		a, _ := apps[kind].(map[string]any)
 		if a == nil || a["installed"] != want {

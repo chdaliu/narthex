@@ -32,7 +32,7 @@ const sloganEl = $("#slogan");
 const modalRoot = $("#modal-root");
 const bgEl = $("#bg");
 
-let meta = { icons: [], backgrounds: [], apps: {}, lang: "en", pageBackground: "bg-05", slogan: "", internalAddress: "", lanUrls: [], gatewayPort: 0 };
+let meta = { icons: [], backgrounds: [], apps: {}, lang: "en", pageBackground: "bg-05", slogan: "", internalAddress: "", lanUrls: [], gatewayPort: 0, gitveloGatewayPort: 0, deepseekGatewayPort: 0 };
 let cardEls = new Map();
 let bgMap = new Map();
 let lastCards = [];
@@ -909,13 +909,14 @@ function kindIcon(kind) {
     case "gitvelo": return "git-branch";
     case "vscode": return "code";
     case "vscodium": return "code";
+    case "deepseek": return "sparkles";
     case "custom": return "rocket";
     default: return "palette";
   }
 }
 
 // ALL_KINDS is the canonical order of the app types.
-const ALL_KINDS = ["comfyui", "opencode", "mdbook", "gitvelo", "vscode", "vscodium", "custom"];
+const ALL_KINDS = ["comfyui", "opencode", "mdbook", "gitvelo", "vscode", "vscodium", "deepseek", "custom"];
 
 // PROXY_KINDS are the built-in kinds whose "Open" URL can be either the
 // same-origin narthex reverse proxy or the app's own direct URL; their card
@@ -1427,7 +1428,15 @@ async function openEditModal(card) {
   const caps = card.capabilities || {};
   const canEditProxy = caps.editProxy !== undefined ? caps.editProxy : isProxyKind(card.kind);
   const canEditLegacyProxy = card.kind !== "custom" && canEditProxy;
-  const canEditGatewayPort = (card.kind === "opencode" || card.kind === "gitvelo") && caps.editGatewayPort !== false;
+  // Each gateway-backed built-in kind has its own fixed listener; the edit
+  // modal shows the same field with kind-specific copy.
+  const gatewayKinds = {
+    opencode: { label: "modal.gatewayPortLabel", hint: "modal.gatewayPortHint", runningHint: "modal.gatewayPortRunningHint", placeholder: "4399", key: "gatewayPort", metaKey: "gatewayPort" },
+    gitvelo: { label: "modal.gitveloGatewayPortLabel", hint: "modal.gitveloGatewayPortHint", runningHint: "modal.gitveloGatewayPortRunningHint", placeholder: "26101", key: "gitveloGatewayPort", metaKey: "gitveloGatewayPort" },
+    deepseek: { label: "modal.deepseekGatewayPortLabel", hint: "modal.deepseekGatewayPortHint", runningHint: "modal.deepseekGatewayPortRunningHint", placeholder: "26102", key: "deepseekGatewayPort", metaKey: "deepseekGatewayPort" },
+  };
+  const gw = gatewayKinds[card.kind] || null;
+  const canEditGatewayPort = !!gw && caps.editGatewayPort !== false;
   const modal = openModal(`
     <h2>${t("modal.editTitle")} <button type="button" class="modal-close" title="${t("modal.close")}"><img src="/assets/icons/x.svg" alt="${t("modal.close")}"></button></h2>
     <div>
@@ -1448,9 +1457,9 @@ async function openEditModal(card) {
     </div>
     ${canEditGatewayPort ? `
     <div>
-      <div class="field-label">${card.kind === "gitvelo" ? t("modal.gitveloGatewayPortLabel") : t("modal.gatewayPortLabel")}</div>
-      <input type="number" id="edit-gateway-port" min="1" max="65535" placeholder="${card.kind === "gitvelo" ? "26101" : "4399"}" style="margin-top:6px">
-      <div class="muted" id="edit-gateway-port-hint" style="font-size:12px;margin-top:4px">${card.kind === "gitvelo" ? t("modal.gitveloGatewayPortHint") : t("modal.gatewayPortHint")}</div>
+      <div class="field-label">${t(gw.label)}</div>
+      <input type="number" id="edit-gateway-port" min="1" max="65535" placeholder="${gw.placeholder}" style="margin-top:6px">
+      <div class="muted" id="edit-gateway-port-hint" style="font-size:12px;margin-top:4px">${t(gw.hint)}</div>
     </div>` : ""}
     ${canEditLegacyProxy ? `
     <div>
@@ -1473,9 +1482,9 @@ async function openEditModal(card) {
   const isGitvelo = card.kind === "gitvelo";
   const gwPortInput = canEditGatewayPort ? $("#edit-gateway-port", modal) : null;
   if (gwPortInput) {
-    gwPortInput.value = (isGitvelo ? meta.gitveloGatewayPort : meta.gatewayPort) || "";
+    gwPortInput.value = meta[gw.metaKey] || "";
     if (card.running) {
-      $("#edit-gateway-port-hint", modal).textContent = t(isGitvelo ? "modal.gitveloGatewayPortRunningHint" : "modal.gatewayPortRunningHint");
+      $("#edit-gateway-port-hint", modal).textContent = t(gw.runningHint);
     }
   }
   const proxyInput = canEditLegacyProxy ? $("#edit-proxy", modal) : null;
@@ -1504,15 +1513,13 @@ async function openEditModal(card) {
     const updateValue = updateReader();
     btn.disabled = true;
     try {
-      const gwMeta = isGitvelo ? meta.gitveloGatewayPort : meta.gatewayPort;
+      const gwMeta = gw ? meta[gw.metaKey] : 0;
       if (gwPortInput && gwValue !== gwMeta) {
-        const body = isGitvelo ? { gitveloGatewayPort: gwValue } : { gatewayPort: gwValue };
         const res = await api("/api/settings", {
           method: "POST",
-          body: JSON.stringify(body),
+          body: JSON.stringify({ [gw.key]: gwValue }),
         });
-        if (isGitvelo) meta.gitveloGatewayPort = res.gitveloGatewayPort;
-        else meta.gatewayPort = res.gatewayPort;
+        meta[gw.metaKey] = res[gw.metaKey];
       }
       await api(`/api/cards/${card.id}`, {
         method: "PATCH",

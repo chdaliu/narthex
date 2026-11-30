@@ -195,6 +195,7 @@ func cmdServe(args []string) error {
 	backend.VscodiumDataDir = dataDirFor(dir, cfg.Vscodium.DataDir, "vscodium-data")
 	backend.VscodeMachineSettingsFile = resolveFromDir(dir, cfg.Vscode.MachineSettingsFile)
 	backend.VscodiumMachineSettingsFile = resolveFromDir(dir, cfg.Vscodium.MachineSettingsFile)
+	backend.DeepseekPortRange = cfg.Deepseek.PortRange
 	backend.CustomHostname = cfg.Custom.Hostname
 	backend.CustomPortRange = cfg.Custom.PortRange
 	backend.CustomPathDirs = cfg.Custom.PathDirs
@@ -219,6 +220,7 @@ func cmdServe(args []string) error {
 	srv := server.New(cfg, svc)
 	svc.GatewayHandler = srv.GatewayHandler
 	svc.GitveloGatewayHandler = srv.GitveloGatewayHandler
+	svc.DeepseekGatewayHandler = srv.DeepseekGatewayHandler
 	svc.CustomGatewayHandler = srv.CustomGatewayHandler
 
 	addr := net.JoinHostPort(cfg.Hostname, strconv.Itoa(cfg.Port))
@@ -255,6 +257,9 @@ func cmdServe(args []string) error {
 	if svc.GitveloGatewayPort > 0 {
 		fmt.Println(L("msg.gitveloGateway", displayAddr(cfg.Hostname, svc.GitveloGatewayPort)))
 	}
+	if svc.DeepseekGatewayPort > 0 {
+		fmt.Println(L("msg.deepseekGateway", displayAddr(cfg.Hostname, svc.DeepseekGatewayPort)))
+	}
 	return http.ListenAndServe(addr, srv.Handler())
 }
 
@@ -279,6 +284,9 @@ func detectedApps(cfg *store.Config) []string {
 	}
 	if procman.DetectVSCodium() != "" {
 		labels = append(labels, "VSCodium")
+	}
+	if procman.DetectDeepseek() != "" {
+		labels = append(labels, "DeepSeek Harness")
 	}
 	return labels
 }

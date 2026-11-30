@@ -69,6 +69,10 @@ type Service struct {
 	// when it is not installed. Defaults to procman.DetectVSCodium;
 	// overridable in tests.
 	VscodiumBin func() string
+	// DeepseekBin returns the path to the DeepSeek Harness CLI (`dsh`), or
+	// "" when it is not installed. Defaults to procman.DetectDeepseek;
+	// overridable in tests.
+	DeepseekBin func() string
 	// BrewManaged reports whether a `brew services` job for narthex is
 	// installed. Defaults to autostart.BrewManaged; overridable in tests.
 	BrewManaged func() bool
@@ -110,6 +114,22 @@ type Service struct {
 	gv gateway.Server
 	// gvWanted mirrors gwWanted for the gitvelo gateway.
 	gvWanted int
+	// DeepseekGatewayPort is the port the DeepSeek Harness reverse-proxy
+	// gateway listens on; 0 until the listener is bound.
+	DeepseekGatewayPort int
+	// DeepseekGatewayHandler builds the DeepSeek Harness gateway handler;
+	// injected in cmd/narthex. When nil (tests), its lifecycle is a no-op.
+	DeepseekGatewayHandler func() http.Handler
+	// ds is the DeepSeek Harness gateway listener.
+	ds gateway.Server
+	// dsWanted mirrors gwWanted for the DeepSeek Harness gateway.
+	dsWanted int
+	// deepseekTokens caches the per-process launch token parsed from the
+	// card log, keyed by card ID. dsh regenerates it on every start.
+	deepseekTokens map[string]string
+	// deepseekLogOffsets records the log size before the current instance
+	// started so a restarted card never reuses the previous token.
+	deepseekLogOffsets map[string]int64
 	// CustomGatewayHandler builds the authenticated gateway handler for one
 	// custom card (dedicated listener). Injected in cmd/narthex; nil in
 	// tests disables custom gateway lifecycle.
@@ -168,6 +188,7 @@ func NewService(dir string, cfg *store.Config, state *store.State, backend procm
 		GitveloBin:          procman.DetectGitvelo,
 		VscodeBin:           procman.DetectVSCode,
 		VscodiumBin:         procman.DetectVSCodium,
+		DeepseekBin:         procman.DetectDeepseek,
 		BrewManaged:         autostart.BrewManaged,
 		Username:            username,
 		RestartDelay:        500 * time.Millisecond,
@@ -180,6 +201,8 @@ func NewService(dir string, cfg *store.Config, state *store.State, backend procm
 		autoInstallFailed:   map[string]bool{},
 		installSem:          make(chan struct{}, 1),
 		RunInstall:          procman.RunInstall,
+		deepseekTokens:      map[string]string{},
+		deepseekLogOffsets:  map[string]int64{},
 	}
 }
 
@@ -259,6 +282,40 @@ func (s *Service) GitveloGatewayTarget() (addr string, ok bool) {
 		return net.JoinHostPort("127.0.0.1", strconv.Itoa(c.Port)), true
 	}
 	return "", false
+}
+
+// DeepseekGatewayTarget resolves the running DeepSeek Harness web server and
+// its per-process launch token for the gateway. ok is false when the card is
+// stopped or has no port.
+func (s *Service) DeepseekGatewayTarget() (addr, token string, ok bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, c := range s.State.Cards {
+		if c.Kind != store.KindDeepseek || c.Port <= 0 {
+			continue
+		}
+		if !s.Backend.Status(c.Kind, c.PID, c.Port).Alive {
+			return "", "", false
+		}
+		return net.JoinHostPort("127.0.0.1", strconv.Itoa(c.Port)), s.deepseekTokenLocked(c), true
+	}
+	return "", "", false
+}
+
+// deepseekTokenLocked returns the cached launch token of a running card,
+// parsing it from the card log on first use. The log offset recorded before
+// the spawn keeps a restarted instance from reusing the previous token.
+// Caller holds s.mu.
+func (s *Service) deepseekTokenLocked(c store.Card) string {
+	if tok := s.deepseekTokens[c.ID]; tok != "" {
+		return tok
+	}
+	logPath := filepath.Join(s.Dir, store.LogsDir, c.ID+".log")
+	tok := procman.DeepseekToken(logPath, s.deepseekLogOffsets[c.ID])
+	if tok != "" {
+		s.deepseekTokens[c.ID] = tok
+	}
+	return tok
 }
 
 // CustomGatewayTarget resolves a running custom card for its dedicated
@@ -352,6 +409,9 @@ func (s *Service) Shutdown() {
 	s.gv.Stop()
 	s.GitveloGatewayPort = 0
 	s.gvWanted = 0
+	s.ds.Stop()
+	s.DeepseekGatewayPort = 0
+	s.dsWanted = 0
 	for id, g := range s.customGateways {
 		g.Stop()
 		delete(s.customGateways, id)
@@ -377,6 +437,7 @@ func (s *Service) Shutdown() {
 func (s *Service) reconcileGatewayLocked() {
 	s.reconcileOpencodeGatewayLocked()
 	s.reconcileGitveloGatewayLocked()
+	s.reconcileDeepseekGatewayLocked()
 	s.reconcileCustomGatewaysLocked()
 }
 
@@ -485,6 +546,31 @@ func (s *Service) reconcileGitveloGatewayLocked() {
 	s.GitveloGatewayPort, s.gvWanted = p, want
 	if want > 0 && p != want {
 		log.Printf("gitvelo gateway: port %d in use, using %d instead", want, p)
+	}
+}
+
+// reconcileDeepseekGatewayLocked is the DeepSeek Harness half of
+// reconcileGatewayLocked. Caller holds s.mu.
+func (s *Service) reconcileDeepseekGatewayLocked() {
+	if s.DeepseekGatewayHandler == nil {
+		return
+	}
+	want := s.Config.Deepseek.GatewayPort
+	if s.ds.Port() != 0 {
+		if s.dsWanted == want || s.deepseekRunningLocked() {
+			return
+		}
+		s.ds.Stop()
+		s.DeepseekGatewayPort = 0
+	}
+	p, err := s.ds.Start(s.Config.Hostname, want, s.DeepseekGatewayHandler())
+	if err != nil {
+		log.Printf("deepseek gateway: %v", err)
+		return
+	}
+	s.DeepseekGatewayPort, s.dsWanted = p, want
+	if want > 0 && p != want {
+		log.Printf("deepseek gateway: port %d in use, using %d instead", want, p)
 	}
 }
 
@@ -640,12 +726,17 @@ func (s *Service) launchFor(c store.Card) *store.LaunchConfig {
 	case store.KindVSCodium:
 		l.Exec = "codium"
 		l.Command = "serve-web --host {host} --port {port} --connection-token …"
+	case store.KindDeepseek:
+		l.Exec = "dsh"
+		l.Command = "web --host 127.0.0.1 --port {port} --no-open"
 	}
 	switch c.Kind {
 	case store.KindOpencode:
 		l.GatewayPort = s.Config.Opencode.GatewayPort
 	case store.KindGitvelo:
 		l.GatewayPort = s.Config.Gitvelo.GatewayPort
+	case store.KindDeepseek:
+		l.GatewayPort = s.Config.Deepseek.GatewayPort
 	}
 	return l
 }
@@ -653,6 +744,10 @@ func (s *Service) launchFor(c store.Card) *store.LaunchConfig {
 // presetProxyMode maps the legacy DisableProxy toggle to a proxy mode for
 // the read-only preset view.
 func (s *Service) presetProxyMode(c store.Card) string {
+	if c.Kind == store.KindDeepseek {
+		// dsh binds loopback only, so the preset always shows the gateway.
+		return store.CustomProxyGateway
+	}
 	if !proxyCapable(c.Kind) {
 		return store.CustomProxyOff
 	}
@@ -695,7 +790,7 @@ func capabilitiesFor(kind string) CardCapabilities {
 		EditBasic:       true,
 		EditLaunch:      false,
 		EditProxy:       proxyCapable(kind),
-		EditGatewayPort: kind == store.KindOpencode || kind == store.KindGitvelo,
+		EditGatewayPort: kind == store.KindOpencode || kind == store.KindGitvelo || kind == store.KindDeepseek,
 		EditUpdate:      true,
 		Install:         false,
 		Delete:          true,
@@ -749,6 +844,14 @@ func (s *Service) instanceURL(reqHost string, card store.Card, proxy bool) strin
 			return ""
 		}
 		return s.baseURLForHost(reqHost, s.hostForListen(s.Config.Hostname, reqHost), s.GitveloGatewayPort)
+	}
+	if kind == store.KindDeepseek {
+		// dsh only accepts a concrete interface literal, so the child is
+		// loopback-bound and always fronted by the dedicated gateway.
+		if s.DeepseekGatewayPort == 0 {
+			return ""
+		}
+		return s.baseURLForHost(reqHost, s.hostForListen(s.Config.Hostname, reqHost), s.DeepseekGatewayPort)
 	}
 	base := s.baseURL(reqHost, kind, port)
 	if token := s.codeToken(kind); token != "" {
@@ -1064,6 +1167,9 @@ func (s *Service) HandleSettings(w http.ResponseWriter, r *http.Request) {
 		GatewayPort     *int    `json:"gatewayPort"`
 		// GitveloGatewayPort is the fixed gateway port for the gitvelo card.
 		GitveloGatewayPort *int `json:"gitveloGatewayPort"`
+		// DeepseekGatewayPort is the fixed gateway port for the DeepSeek
+		// Harness card.
+		DeepseekGatewayPort *int `json:"deepseekGatewayPort"`
 	}
 	if err := readJSON(r, &req); err != nil {
 		s.writeError(w, http.StatusBadRequest, "err.invalidRequest")
@@ -1130,6 +1236,17 @@ func (s *Service) HandleSettings(w http.ResponseWriter, r *http.Request) {
 			gatewayChanged = true
 		}
 	}
+	if req.DeepseekGatewayPort != nil {
+		p := *req.DeepseekGatewayPort
+		if p < 1 || p > 65535 || p == s.Config.Port {
+			s.writeError(w, http.StatusBadRequest, "err.invalidGatewayPort")
+			return
+		}
+		if p != s.Config.Deepseek.GatewayPort {
+			s.Config.Deepseek.GatewayPort = p
+			gatewayChanged = true
+		}
+	}
 	if err := store.SaveConfig(filepath.Join(s.Dir, store.ConfigFile), s.Config); err != nil {
 		s.writeError(w, http.StatusInternalServerError, "err.saveFailed", err.Error())
 		return
@@ -1138,12 +1255,13 @@ func (s *Service) HandleSettings(w http.ResponseWriter, r *http.Request) {
 		s.reconcileGatewayLocked()
 	}
 	WriteJSON(w, http.StatusOK, map[string]any{
-		"language":           s.Config.Language,
-		"pageBackground":     s.Config.PageBackground,
-		"slogan":             s.sloganValue(),
-		"internalAddress":    s.Config.InternalAddress,
-		"gatewayPort":        s.Config.Opencode.GatewayPort,
-		"gitveloGatewayPort": s.Config.Gitvelo.GatewayPort,
+		"language":            s.Config.Language,
+		"pageBackground":      s.Config.PageBackground,
+		"slogan":              s.sloganValue(),
+		"internalAddress":     s.Config.InternalAddress,
+		"gatewayPort":         s.Config.Opencode.GatewayPort,
+		"gitveloGatewayPort":  s.Config.Gitvelo.GatewayPort,
+		"deepseekGatewayPort": s.Config.Deepseek.GatewayPort,
 	})
 }
 
@@ -1206,6 +1324,10 @@ func (s *Service) appUnavailableReason(kind string) string {
 		if s.VscodiumBin() == "" {
 			return "add.reason.notInstalled"
 		}
+	case store.KindDeepseek:
+		if s.DeepseekBin() == "" {
+			return "add.reason.notInstalled"
+		}
 	}
 	return ""
 }
@@ -1222,20 +1344,22 @@ func (s *Service) HandleMeta(w http.ResponseWriter, r *http.Request) {
 		store.KindGitvelo:  s.appInfoFor(store.KindGitvelo),
 		store.KindVSCode:   s.appInfoFor(store.KindVSCode),
 		store.KindVSCodium: s.appInfoFor(store.KindVSCodium),
+		store.KindDeepseek: s.appInfoFor(store.KindDeepseek),
 		store.KindCustom:   s.appInfoFor(store.KindCustom),
 	}
 	WriteJSON(w, http.StatusOK, map[string]any{
-		"icons":              assetNames("assets/icons", ".svg"),
-		"backgrounds":        s.backgrounds(),
-		"apps":               apps,
-		"lang":               s.Config.Language,
-		"pageBackground":     s.Config.PageBackground,
-		"slogan":             s.sloganValue(),
-		"username":           s.Username,
-		"internalAddress":    s.Config.InternalAddress,
-		"lanUrls":            s.lanURLs(),
-		"gatewayPort":        s.Config.Opencode.GatewayPort,
-		"gitveloGatewayPort": s.Config.Gitvelo.GatewayPort,
+		"icons":               assetNames("assets/icons", ".svg"),
+		"backgrounds":         s.backgrounds(),
+		"apps":                apps,
+		"lang":                s.Config.Language,
+		"pageBackground":      s.Config.PageBackground,
+		"slogan":              s.sloganValue(),
+		"username":            s.Username,
+		"internalAddress":     s.Config.InternalAddress,
+		"lanUrls":             s.lanURLs(),
+		"gatewayPort":         s.Config.Opencode.GatewayPort,
+		"gitveloGatewayPort":  s.Config.Gitvelo.GatewayPort,
+		"deepseekGatewayPort": s.Config.Deepseek.GatewayPort,
 	})
 }
 
