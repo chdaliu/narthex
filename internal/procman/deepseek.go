@@ -15,8 +15,26 @@ import (
 // boundary.
 const deepseekHost = "127.0.0.1"
 
+// deepseekProfilePatch pins the in-app directory browser for the web
+// profile. The adaptive directory picker chooses the OS-native chooser on a
+// local macOS host, which shows an NSOpenPanel on the machine's display —
+// unreachable from a browser session (and invisible to remote clients).
+// The auto row's own docs name composing the browse backend and its client
+// surface directly as the supported way to pin an interaction.
+const deepseekProfilePatch = `# Narthex: use the in-app directory browser instead of the host display's
+# native chooser, which a browser session cannot reach reliably.
+- id: directory-picker
+  disabled: true
+- insert:
+    - id: directory-picker-browse
+      name: '@deepseek-ai/dsh-host-directory-picker-browse'
+    - id: ui-directory-picker-browse
+      name: '@deepseek-ai/dsh-client-ui-directory-picker-browse'
+`
+
 // prepareDeepseek launches the DeepSeek Harness web UI from the dsh CLI:
-// `dsh web --host 127.0.0.1 --port <n> --no-open`. The CLI prints a
+// `dsh --profile web --patch <narthex overlay> --host 127.0.0.1 --port <n>
+// --no-open`. The overlay pins the browse directory picker. The CLI prints a
 // per-process launch token (`...?token=...`) that the narthex gateway reads
 // from the log and injects server-side; the browser never sees the token.
 //
@@ -27,18 +45,39 @@ func prepareDeepseek(m *Manager, spec StartSpec) (PreparedLaunch, error) {
 	if bin == "" {
 		return PreparedLaunch{}, fmt.Errorf("DeepSeek Harness CLI (dsh) not found")
 	}
+	patchPath, err := writeDeepseekPatch(m.LogDir)
+	if err != nil {
+		return PreparedLaunch{}, err
+	}
 	port, err := freePortIn(m.DeepseekPortRange)
 	if err != nil {
 		return PreparedLaunch{}, err
 	}
-	return PreparedLaunch{Path: bin, Args: deepseekArgs(port), Dir: spec.Dir, Port: port}, nil
+	return PreparedLaunch{Path: bin, Args: deepseekArgs(port, patchPath), Dir: spec.Dir, Port: port}, nil
+}
+
+// writeDeepseekPatch materializes the profile overlay in the log directory
+// (0600) so every launch uses the same browse-picker composition. The file
+// is rewritten only when its content differs.
+func writeDeepseekPatch(dir string) (string, error) {
+	path := filepath.Join(dir, "dsh-web.patch.yml")
+	if b, err := os.ReadFile(path); err == nil && string(b) == deepseekProfilePatch {
+		return path, nil
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", fmt.Errorf("create dsh patch dir: %w", err)
+	}
+	if err := os.WriteFile(path, []byte(deepseekProfilePatch), 0o600); err != nil {
+		return "", fmt.Errorf("write dsh patch: %w", err)
+	}
+	return path, nil
 }
 
 // deepseekArgs returns the arguments that start the DeepSeek Harness web
 // server. `--no-open` keeps the CLI from opening a browser tab on the host;
 // the card's "Open" button is the entry point.
-func deepseekArgs(port int) []string {
-	return []string{"web", "--host", deepseekHost, "--port", strconv.Itoa(port), "--no-open"}
+func deepseekArgs(port int, patchPath string) []string {
+	return []string{"--profile", "web", "--patch", patchPath, "--host", deepseekHost, "--port", strconv.Itoa(port), "--no-open"}
 }
 
 // DetectDeepseek returns the path to the DeepSeek Harness CLI (`dsh`), or ""

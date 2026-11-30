@@ -10,10 +10,37 @@ import (
 )
 
 func TestDeepseekArgs(t *testing.T) {
-	got := deepseekArgs(4931)
-	want := []string{"web", "--host", "127.0.0.1", "--port", "4931", "--no-open"}
+	got := deepseekArgs(4931, "/tmp/dsh.patch.yml")
+	want := []string{"--profile", "web", "--patch", "/tmp/dsh.patch.yml", "--host", "127.0.0.1", "--port", "4931", "--no-open"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("deepseekArgs = %v, want %v", got, want)
+	}
+}
+
+func TestWriteDeepseekPatch(t *testing.T) {
+	dir := t.TempDir()
+	path, err := writeDeepseekPatch(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if path != filepath.Join(dir, "dsh-web.patch.yml") {
+		t.Fatalf("patch path = %q", path)
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"@deepseek-ai/dsh-host-directory-picker-browse",
+		"@deepseek-ai/dsh-client-ui-directory-picker-browse",
+		"id: directory-picker",
+	} {
+		if !strings.Contains(string(b), want) {
+			t.Fatalf("patch missing %q:\n%s", want, b)
+		}
+	}
+	if fi, err := os.Stat(path); err != nil || fi.Mode().Perm() != 0o600 {
+		t.Fatalf("patch should be 0600, got %v err=%v", fi.Mode().Perm(), err)
 	}
 }
 
@@ -111,6 +138,9 @@ exec python3 -m http.server "$port" --bind 127.0.0.1
 	defer Stop(pid)
 	if port < 4900 || port > 5099 {
 		t.Fatalf("port = %d, want in [4900, 5099]", port)
+	}
+	if _, err := os.Stat(filepath.Join(m.LogDir, "dsh-web.patch.yml")); err != nil {
+		t.Fatalf("browse-picker patch not written: %v", err)
 	}
 	logPath := filepath.Join(m.LogDir, id+".log")
 	var token string

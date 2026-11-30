@@ -544,8 +544,11 @@ DS_URL=$(echo "$STATUS" | python3 -c "import sys,json;c=[x for x in json.load(sy
 echo "$DS_URL" | python3 -c "import sys,re;assert re.match(r'^http://127\.0\.0\.1:\d+/$', sys.stdin.read().strip()), '$DS_URL'"
 for _ in $(seq 1 20); do [ -s "$TMP/dsh-args.txt" ] && break; sleep 0.25; done
 DSH_ARGS=$(tr '\n' ' ' < "$TMP/dsh-args.txt")
-echo "$DSH_ARGS" | grep -q -- "web --host 127.0.0.1" || fail "deepseek should bind loopback: $DSH_ARGS"
+echo "$DSH_ARGS" | grep -q -- "--profile web" || fail "deepseek should boot the web profile: $DSH_ARGS"
+echo "$DSH_ARGS" | grep -q -- "--patch " || fail "deepseek args missing the browse-picker patch: $DSH_ARGS"
+echo "$DSH_ARGS" | grep -q -- "--host 127.0.0.1" || fail "deepseek should bind loopback: $DSH_ARGS"
 echo "$DSH_ARGS" | grep -q -- "--no-open" || fail "deepseek args missing --no-open: $DSH_ARGS"
+grep -q "dsh-host-directory-picker-browse" "$TMP/logs/dsh-web.patch.yml" || fail "browse-picker patch missing"
 echo "$STATUS" | python3 -c "import sys,json;c=[x for x in json.load(sys.stdin)['cards'] if x['id']=='$ID'][0];assert c['url']=='$DS_URL',c"
 code=$(curl -s -o /dev/null -w '%{http_code}' "$DS_URL")
 [ "$code" = "302" ] || fail "unauthenticated deepseek gateway should redirect, got $code"
