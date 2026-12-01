@@ -18,12 +18,11 @@ func TestCustomCardFlow(t *testing.T) {
 	cookie := loginCookie(t, env.base, testPassword)
 
 	custom := map[string]any{
-		"execMode":  "args",
-		"exec":      "sh",
-		"command":   "-c 'sleep 30'",
-		"portMode":  "fixed",
-		"port":      8123,
-		"proxyMode": "path",
+		"execMode": "args",
+		"exec":     "sh",
+		"command":  "-c 'sleep 30'",
+		"portMode": "fixed",
+		"port":     8123,
 	}
 	res, m := doReq(t, "POST", env.base+"/api/cards", cookie, map[string]any{
 		"kind":   "custom",
@@ -39,8 +38,8 @@ func TestCustomCardFlow(t *testing.T) {
 	if res.StatusCode != http.StatusOK {
 		t.Fatalf("start custom = %d %v", res.StatusCode, m)
 	}
-	if m["url"] != "/custom/"+id+"/" {
-		t.Fatalf("custom path url = %v", m["url"])
+	if m["url"] != "http://127.0.0.1:8000/" {
+		t.Fatalf("custom direct url = %v", m["url"])
 	}
 
 	// Runtime fields are baked into the process: changes require a stop.
@@ -54,7 +53,6 @@ func TestCustomCardFlow(t *testing.T) {
 	if res.StatusCode != http.StatusOK {
 		t.Fatalf("stop custom = %d %v", res.StatusCode, m)
 	}
-	custom["proxyMode"] = "off"
 	res, m = doReq(t, "PATCH", env.base+"/api/cards/"+id, cookie, map[string]any{"custom": custom})
 	if res.StatusCode != http.StatusOK {
 		t.Fatalf("patch stopped custom = %d %v", res.StatusCode, m)
@@ -105,7 +103,7 @@ func TestBuiltinPresetIsLocked(t *testing.T) {
 		t.Fatalf("launch = %#v", m["launch"])
 	}
 	caps, _ := m["capabilities"].(map[string]any)
-	if caps == nil || caps["editLaunch"] != false || caps["editProxy"] != true || caps["editUpdate"] != true || caps["install"] != false {
+	if caps == nil || caps["editLaunch"] != false || caps["editUpdate"] != true || caps["install"] != false {
 		t.Fatalf("capabilities = %#v", m["capabilities"])
 	}
 
@@ -253,15 +251,13 @@ func TestCustomValidation(t *testing.T) {
 			"execMode":       "shell",
 			"command":        "sleep 30",
 			"portMode":       "none",
-			"proxyMode":      "path",
 			"installEnabled": true,
 			"installCommand": "",
-			"gatewayPort":    0,
 			"installAuto":    false,
 		},
 	})
 	if res.StatusCode != http.StatusBadRequest {
-		t.Fatalf("proxy without port / empty install = %d, want 400", res.StatusCode)
+		t.Fatalf("empty install command = %d, want 400", res.StatusCode)
 	}
 }
 

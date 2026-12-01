@@ -3,7 +3,6 @@ package api_test
 import (
 	"bytes"
 	"encoding/json"
-	"fmt"
 	"io"
 	"mime/multipart"
 	"net"
@@ -12,7 +11,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -52,15 +50,12 @@ type fakeBackend struct {
 	mem     int64
 	// urlPort is the port reported for running instances.
 	urlPort int
-	// lastNoAuth records the noAuth flag of the most recent Start.
-	lastNoAuth bool
 }
 
 func (f *fakeBackend) Start(spec procman.StartSpec) (int, int, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.started = append(f.started, spec.Card.Kind+"|"+spec.Dir+"|"+spec.Card.ID)
-	f.lastNoAuth = spec.NoAuth
 	f.alive = true
 	f.healthy = true
 	f.mem = 42000
@@ -745,7 +740,6 @@ func TestOpencodeCardShowsCredentials(t *testing.T) {
 	}, func(s *api.Service) {
 		comfyInstalled(s, "/path/to/comfy/ComfyUI")
 		opencodeInstalled(s)
-		s.GatewayPort = 5199
 	})
 	cookie := loginCookie(t, env.base, testPassword)
 
@@ -757,15 +751,14 @@ func TestOpencodeCardShowsCredentials(t *testing.T) {
 		t.Fatalf("opencode card should expose the web credentials, got %v", m)
 	}
 
-	// The "Open" URL points at the narthex gateway (no embedded
-	// credentials); the direct API URL names the opencode listen port.
+	// The "Open" and API URLs both name the opencode listen port.
 	id := cardID(t, m)
 	res, m = doReq(t, "POST", env.base+"/api/cards/"+id+"/start", cookie, nil)
 	if res.StatusCode != http.StatusOK {
 		t.Fatalf("start opencode = %d %v", res.StatusCode, m)
 	}
-	if m["url"] != "http://127.0.0.1:5199/" {
-		t.Fatalf("opencode url should point at the gateway, got %v", m["url"])
+	if m["url"] != "http://127.0.0.1:8000/" {
+		t.Fatalf("opencode url should point at the direct port, got %v", m["url"])
 	}
 	if m["apiUrl"] != "http://127.0.0.1:8000/" {
 		t.Fatalf("opencode apiUrl should name the direct endpoint, got %v", m["apiUrl"])
@@ -1266,7 +1259,6 @@ func TestOpencodeURL(t *testing.T) {
 		cfg.Opencode.Password = "oc-secret"
 	}, func(s *api.Service) {
 		opencodeInstalled(s)
-		s.GatewayPort = 5199
 	})
 	cookie := loginCookie(t, env.base, testPassword)
 
@@ -1294,10 +1286,9 @@ func TestOpencodeURL(t *testing.T) {
 		return m
 	}
 
-	// A non-loopback listen address mirrors the visitor's host; the
-	// gateway port replaces the opencode listen port.
+	// A non-loopback listen address mirrors the visitor's host.
 	card := getCards("192.168.1.5:9090")["cards"].([]any)[0].(map[string]any)
-	if card["url"] != "http://192.168.1.5:5199/" {
+	if card["url"] != "http://192.168.1.5:8000/" {
 		t.Fatalf("opencode url = %v", card["url"])
 	}
 	if card["apiUrl"] != "http://192.168.1.5:8000/" {
@@ -1310,181 +1301,29 @@ func TestOpencodeURL(t *testing.T) {
 		t.Fatalf("set internal address = %d", res.StatusCode)
 	}
 	card = getCards("192.168.1.5:9090")["cards"].([]any)[0].(map[string]any)
-	if card["url"] != "http://10.0.0.5:5199/" {
+	if card["url"] != "http://10.0.0.5:8000/" {
 		t.Fatalf("opencode url with internal address = %v", card["url"])
 	}
 }
 
-// TestOpencodeGatewayLifecycle checks that the reverse-proxy listener is
-// bound for the whole serve lifetime: it comes up with the first reconcile
-// (card create), stays bound while the card stops or is deleted (so a
-// stale tab gets a login redirect or a stopped page instead of connection
-// refused), and reuses the preferred port so the "Open" URL stays stable.
-func TestOpencodeGatewayLifecycle(t *testing.T) {
-	gwWant := freePort(t)
-	var svcRef *api.Service
+func TestRunningCardDeleteGuard(t *testing.T) {
 	env := newTestEnvFull(t, func(cfg *store.Config) {
 		cfg.Opencode.Password = "oc-secret"
-		cfg.Opencode.GatewayPort = gwWant
 	}, func(s *api.Service) {
 		opencodeInstalled(s)
-		svcRef = s
-		s.GatewayHandler = func() http.Handler { return http.NotFoundHandler() }
 	})
 	cookie := loginCookie(t, env.base, testPassword)
-
-	res, m := doReq(t, "POST", env.base+"/api/cards", cookie, map[string]string{"kind": "opencode"})
-	if res.StatusCode != http.StatusOK {
-		t.Fatalf("create opencode = %d %v", res.StatusCode, m)
-	}
+	_, m := doReq(t, "POST", env.base+"/api/cards", cookie, map[string]string{"kind": "opencode"})
 	id := cardID(t, m)
-	if svcRef.GatewayPort != gwWant {
-		t.Fatalf("gateway port after create = %d, want preferred %d", svcRef.GatewayPort, gwWant)
+	if res, _ := doReq(t, "POST", env.base+"/api/cards/"+id+"/start", cookie, nil); res.StatusCode != http.StatusOK {
+		t.Fatalf("start opencode = %d", res.StatusCode)
 	}
-
-	res, m = doReq(t, "POST", env.base+"/api/cards/"+id+"/start", cookie, nil)
-	if res.StatusCode != http.StatusOK {
-		t.Fatalf("start opencode = %d %v", res.StatusCode, m)
-	}
-	if svcRef.GatewayPort != gwWant {
-		t.Fatalf("gateway port = %d, want preferred %d", svcRef.GatewayPort, gwWant)
-	}
-	if want := fmt.Sprintf("http://127.0.0.1:%d/", gwWant); m["url"] != want {
-		t.Fatalf("card url = %v, want %v", m["url"], want)
-	}
-
-	res, _ = doReq(t, "POST", env.base+"/api/cards/"+id+"/stop", cookie, nil)
-	if res.StatusCode != http.StatusOK {
-		t.Fatalf("stop opencode = %d", res.StatusCode)
-	}
-	if svcRef.GatewayPort != gwWant {
-		t.Fatalf("gateway port after stop = %d, want %d (must stay bound)", svcRef.GatewayPort, gwWant)
-	}
-
-	res, _ = doReq(t, "DELETE", env.base+"/api/cards/"+id, cookie, nil)
-	if res.StatusCode != http.StatusOK {
-		t.Fatalf("delete opencode = %d", res.StatusCode)
-	}
-	if svcRef.GatewayPort != gwWant {
-		t.Fatalf("gateway port after delete = %d, want %d (must stay bound)", svcRef.GatewayPort, gwWant)
-	}
-}
-
-// TestRunningCardGuards checks that a running instance cannot be deleted
-// (it must be stopped first) and that a gateway port change while opencode
-// runs is saved but deferred: the new port is applied once the card is
-// restarted.
-func TestRunningCardGuards(t *testing.T) {
-	gwWant := freePort(t)
-	var svcRef *api.Service
-	env := newTestEnvFull(t, func(cfg *store.Config) {
-		cfg.Opencode.Password = "oc-secret"
-		cfg.Opencode.GatewayPort = gwWant
-	}, func(s *api.Service) {
-		opencodeInstalled(s)
-		svcRef = s
-		s.GatewayHandler = func() http.Handler { return http.NotFoundHandler() }
-	})
-	cookie := loginCookie(t, env.base, testPassword)
-
-	res, m := doReq(t, "POST", env.base+"/api/cards", cookie, map[string]string{"kind": "opencode"})
-	if res.StatusCode != http.StatusOK {
-		t.Fatalf("create opencode = %d %v", res.StatusCode, m)
-	}
-	id := cardID(t, m)
-	res, m = doReq(t, "POST", env.base+"/api/cards/"+id+"/start", cookie, nil)
-	if res.StatusCode != http.StatusOK {
-		t.Fatalf("start opencode = %d %v", res.StatusCode, m)
-	}
-
-	// A port change while running is saved but not applied yet.
-	newPort := freePort(t)
-	res, m = doReq(t, "POST", env.base+"/api/settings", cookie, map[string]any{"gatewayPort": newPort})
-	if res.StatusCode != http.StatusOK || m["gatewayPort"] != float64(newPort) {
-		t.Fatalf("gatewayPort while running = %d %v", res.StatusCode, m)
-	}
-	if svcRef.GatewayPort != gwWant {
-		t.Fatalf("gateway port while running = %d, want %d (must not rebind)", svcRef.GatewayPort, gwWant)
-	}
-
-	// Deleting a running card is rejected.
-	res, _ = doReq(t, "DELETE", env.base+"/api/cards/"+id, cookie, nil)
-	if res.StatusCode != http.StatusConflict {
+	if res, _ := doReq(t, "DELETE", env.base+"/api/cards/"+id, cookie, nil); res.StatusCode != http.StatusConflict {
 		t.Fatalf("delete running = %d, want 409", res.StatusCode)
 	}
-
-	// Stopping the card applies the pending port change.
-	res, _ = doReq(t, "POST", env.base+"/api/cards/"+id+"/stop", cookie, nil)
-	if res.StatusCode != http.StatusOK {
-		t.Fatalf("stop opencode = %d", res.StatusCode)
-	}
-	if svcRef.GatewayPort != newPort {
-		t.Fatalf("gateway port after stop = %d, want %d", svcRef.GatewayPort, newPort)
-	}
-	res, _ = doReq(t, "DELETE", env.base+"/api/cards/"+id, cookie, nil)
-	if res.StatusCode != http.StatusOK {
+	doReq(t, "POST", env.base+"/api/cards/"+id+"/stop", cookie, nil)
+	if res, _ := doReq(t, "DELETE", env.base+"/api/cards/"+id, cookie, nil); res.StatusCode != http.StatusOK {
 		t.Fatalf("delete after stop = %d", res.StatusCode)
-	}
-}
-
-// TestSettingsGatewayPort checks validation and persistence of the fixed
-// opencode gateway port exposed by /api/settings and /api/meta.
-func TestSettingsGatewayPort(t *testing.T) {
-	env := newTestEnvFull(t, func(cfg *store.Config) {
-		cfg.Opencode.GatewayPort = store.DefaultOpencodeGatewayPort
-	}, nil)
-	cookie := loginCookie(t, env.base, testPassword)
-
-	// Out-of-range values and the dashboard port are rejected.
-	for _, bad := range []int{0, 70000, 9090} {
-		res, _ := doReq(t, "POST", env.base+"/api/settings", cookie, map[string]any{"gatewayPort": bad})
-		if res.StatusCode != http.StatusBadRequest {
-			t.Fatalf("gatewayPort %d = %d, want 400", bad, res.StatusCode)
-		}
-	}
-
-	want := freePort(t)
-	res, m := doReq(t, "POST", env.base+"/api/settings", cookie, map[string]any{"gatewayPort": want})
-	if res.StatusCode != http.StatusOK || m["gatewayPort"] != float64(want) {
-		t.Fatalf("set gatewayPort = %d %v", res.StatusCode, m)
-	}
-	res, m = doReq(t, "GET", env.base+"/api/meta", cookie, nil)
-	if m["gatewayPort"] != float64(want) {
-		t.Fatalf("meta gatewayPort = %v, want %d", m["gatewayPort"], want)
-	}
-
-	// The gitvelo gateway port is independent and validated the same way.
-	for _, bad := range []int{0, 70000, 9090} {
-		res, _ := doReq(t, "POST", env.base+"/api/settings", cookie, map[string]any{"gitveloGatewayPort": bad})
-		if res.StatusCode != http.StatusBadRequest {
-			t.Fatalf("gitveloGatewayPort %d = %d, want 400", bad, res.StatusCode)
-		}
-	}
-	gvWant := freePort(t)
-	res, m = doReq(t, "POST", env.base+"/api/settings", cookie, map[string]any{"gitveloGatewayPort": gvWant})
-	if res.StatusCode != http.StatusOK || m["gitveloGatewayPort"] != float64(gvWant) {
-		t.Fatalf("set gitveloGatewayPort = %d %v", res.StatusCode, m)
-	}
-	res, m = doReq(t, "GET", env.base+"/api/meta", cookie, nil)
-	if m["gitveloGatewayPort"] != float64(gvWant) {
-		t.Fatalf("meta gitveloGatewayPort = %v, want %d", m["gitveloGatewayPort"], gvWant)
-	}
-
-	// The DeepSeek Harness gateway port is independent too.
-	for _, bad := range []int{0, 70000, 9090} {
-		res, _ := doReq(t, "POST", env.base+"/api/settings", cookie, map[string]any{"deepseekGatewayPort": bad})
-		if res.StatusCode != http.StatusBadRequest {
-			t.Fatalf("deepseekGatewayPort %d = %d, want 400", bad, res.StatusCode)
-		}
-	}
-	dsWant := freePort(t)
-	res, m = doReq(t, "POST", env.base+"/api/settings", cookie, map[string]any{"deepseekGatewayPort": dsWant})
-	if res.StatusCode != http.StatusOK || m["deepseekGatewayPort"] != float64(dsWant) {
-		t.Fatalf("set deepseekGatewayPort = %d %v", res.StatusCode, m)
-	}
-	res, m = doReq(t, "GET", env.base+"/api/meta", cookie, nil)
-	if m["deepseekGatewayPort"] != float64(dsWant) {
-		t.Fatalf("meta deepseekGatewayPort = %v, want %d", m["deepseekGatewayPort"], dsWant)
 	}
 }
 
@@ -1680,10 +1519,9 @@ func TestMdbookCardFlow(t *testing.T) {
 	if len(calls) != 1 || calls[0] != "mdbook|"+bookDir+"|"+id {
 		t.Fatalf("start calls = %v", calls)
 	}
-	// mdBook is proxied same-origin on the dashboard listener, so the
-	// "Open" URL is a root-relative path (host/scheme independent).
-	if m["url"] != "/mdbook/" {
-		t.Fatalf("mdbook url = %v, want /mdbook/", m["url"])
+	// mdBook opens its own direct port.
+	if m["url"] != "http://127.0.0.1:8000/" {
+		t.Fatalf("mdbook url = %v", m["url"])
 	}
 
 	res, _ = doReq(t, "POST", env.base+"/api/cards/"+id+"/stop", cookie, nil)
@@ -1886,14 +1724,10 @@ func TestVscodiumCard(t *testing.T) {
 }
 
 func TestDeepseekCard(t *testing.T) {
-	gwWant := freePort(t)
-	var svcRef *api.Service
-	env := newTestEnvFull(t, func(cfg *store.Config) {
-		cfg.Deepseek.GatewayPort = gwWant
-	}, func(s *api.Service) {
+	var svcDir string
+	env := newTestEnvFull(t, nil, func(s *api.Service) {
 		deepseekInstalled(s)
-		svcRef = s
-		s.DeepseekGatewayHandler = func() http.Handler { return http.NotFoundHandler() }
+		svcDir = s.Dir
 	})
 	cookie := loginCookie(t, env.base, testPassword)
 
@@ -1903,9 +1737,6 @@ func TestDeepseekCard(t *testing.T) {
 	if ds == nil || ds["installed"] != true || ds["label"] != "DeepSeek Harness" {
 		t.Fatalf("meta apps.deepseek = %v", apps)
 	}
-	if m["deepseekGatewayPort"] != float64(gwWant) {
-		t.Fatalf("meta deepseekGatewayPort = %v, want %d", m["deepseekGatewayPort"], gwWant)
-	}
 
 	res, m = doReq(t, "POST", env.base+"/api/cards", cookie, map[string]string{"kind": "deepseek"})
 	if res.StatusCode != http.StatusOK {
@@ -1914,11 +1745,7 @@ func TestDeepseekCard(t *testing.T) {
 	if m["kind"] != "deepseek" || m["name"] != "DeepSeek Harness" || m["icon"] != "sparkles" {
 		t.Fatalf("deepseek defaults = %v", m)
 	}
-	if svcRef.DeepseekGatewayPort != gwWant {
-		t.Fatalf("deepseek gateway port after create = %d, want %d", svcRef.DeepseekGatewayPort, gwWant)
-	}
 	id := cardID(t, m)
-
 	home, _ := os.UserHomeDir()
 	res, m = doReq(t, "POST", env.base+"/api/cards/"+id+"/start", cookie, nil)
 	if res.StatusCode != http.StatusOK {
@@ -1928,19 +1755,28 @@ func TestDeepseekCard(t *testing.T) {
 	if len(calls) != 1 || calls[0] != "deepseek|"+home+"|"+id {
 		t.Fatalf("deepseek start calls = %v", calls)
 	}
-	if want := fmt.Sprintf("http://127.0.0.1:%d/", gwWant); m["url"] != want {
-		t.Fatalf("deepseek url = %v, want %v", m["url"], want)
+	if m["url"] != "http://127.0.0.1:8000/" {
+		t.Fatalf("deepseek direct url = %v", m["url"])
 	}
 
-	res, _ = doReq(t, "POST", env.base+"/api/cards/"+id+"/stop", cookie, nil)
-	if res.StatusCode != http.StatusOK {
-		t.Fatalf("stop deepseek = %d", res.StatusCode)
+	// Once dsh prints its per-process token, the card URL carries it and the
+	// token is exposed for copying.
+	if err := os.MkdirAll(filepath.Join(svcDir, "logs"), 0o700); err != nil {
+		t.Fatal(err)
 	}
-	if svcRef.DeepseekGatewayPort != gwWant {
-		t.Fatalf("deepseek gateway after stop = %d, want %d (must stay bound)", svcRef.DeepseekGatewayPort, gwWant)
+	if err := os.WriteFile(filepath.Join(svcDir, "logs", id+".log"), []byte("dsh web: http://127.0.0.1:8000/?token=abc123\n"), 0o600); err != nil {
+		t.Fatal(err)
 	}
-	res, _ = doReq(t, "DELETE", env.base+"/api/cards/"+id, cookie, nil)
+	res, m = doReq(t, "GET", env.base+"/api/cards", cookie, nil)
 	if res.StatusCode != http.StatusOK {
+		t.Fatalf("list cards = %d", res.StatusCode)
+	}
+	card := m["cards"].([]any)[0].(map[string]any)
+	if card["url"] != "http://127.0.0.1:8000/?token=abc123" || card["password"] != "abc123" {
+		t.Fatalf("deepseek token card = %v", card)
+	}
+	doReq(t, "POST", env.base+"/api/cards/"+id+"/stop", cookie, nil)
+	if res, _ := doReq(t, "DELETE", env.base+"/api/cards/"+id, cookie, nil); res.StatusCode != http.StatusOK {
 		t.Fatalf("delete deepseek = %d", res.StatusCode)
 	}
 }
@@ -1974,15 +1810,13 @@ func TestMetaAppsIncludesNewKinds(t *testing.T) {
 	}
 }
 
-// TestMdbookProxyToggle covers the per-card reverse-proxy switch for mdbook:
-// proxy on (default) returns the same-origin path, proxy off the direct URL.
-func TestMdbookProxyToggle(t *testing.T) {
+// TestMdbookDirectURL checks that mdBook cards open the server's own port.
+func TestMdbookDirectURL(t *testing.T) {
 	root := t.TempDir()
 	booksDir := filepath.Join(root, "books")
 	bookDir := filepath.Join(booksDir, "guide")
 	env := newTestEnvFull(t, nil, func(s *api.Service) {
 		mdbookInstalled(s, booksDir, bookDir)
-		vscodeInstalled(s)
 	})
 	cookie := loginCookie(t, env.base, testPassword)
 	res, m := doReq(t, "POST", env.base+"/api/cards", cookie, map[string]any{"kind": "mdbook", "dir": bookDir})
@@ -1991,41 +1825,17 @@ func TestMdbookProxyToggle(t *testing.T) {
 	}
 	id := cardID(t, m)
 	res, m = doReq(t, "POST", env.base+"/api/cards/"+id+"/start", cookie, nil)
-	if res.StatusCode != http.StatusOK || m["url"] != "/mdbook/" {
-		t.Fatalf("mdbook default url = %d %v", res.StatusCode, m)
-	}
-	res, m = doReq(t, "PATCH", env.base+"/api/cards/"+id, cookie, map[string]any{"proxy": false})
 	if res.StatusCode != http.StatusOK || m["url"] != "http://127.0.0.1:8000/" {
-		t.Fatalf("mdbook direct url = %d %v", res.StatusCode, m)
-	}
-	// The toggle is ignored for kinds that are not proxy-capable.
-	res, m = doReq(t, "POST", env.base+"/api/cards", cookie, map[string]any{"kind": "vscode"})
-	if res.StatusCode != http.StatusOK {
-		t.Fatalf("create vscode = %d", res.StatusCode)
-	}
-	wid := cardID(t, m)
-	res, m = doReq(t, "PATCH", env.base+"/api/cards/"+wid, cookie, map[string]any{"proxy": false})
-	if res.StatusCode != http.StatusOK {
-		t.Fatalf("patch vscode proxy = %d", res.StatusCode)
-	}
-	if v, ok := m["disableProxy"]; ok && v == true {
-		t.Fatalf("vscode must not be proxy-capable: %v", m)
+		t.Fatalf("mdbook url = %d %v", res.StatusCode, m)
 	}
 }
 
-// TestGitveloCardFlow covers the GitVelo card: detection, proxy-mode start
-// (--no-auth on loopback through the gateway), the direct-mode toggle (only
-// while stopped, because it changes the spawn arguments) and the gateway
-// port setting.
+// TestGitveloCardFlow covers the GitVelo card: detection and direct start.
 func TestGitveloCardFlow(t *testing.T) {
-	gwPort := freePort(t)
 	env := newTestEnvFull(t, func(cfg *store.Config) {
 		cfg.Gitvelo.Hostname = "0.0.0.0"
-		cfg.Gitvelo.GatewayPort = gwPort
 	}, func(s *api.Service) {
 		gitveloInstalled(s)
-		// Simulate the bound gateway listener (cmd wires the handler).
-		s.GitveloGatewayPort = gwPort
 	})
 	cookie := loginCookie(t, env.base, testPassword)
 
@@ -2047,60 +1857,19 @@ func TestGitveloCardFlow(t *testing.T) {
 		t.Fatalf("gitvelo defaults = %v", m)
 	}
 	id := cardID(t, m)
-
-	// Proxy mode (default): no GitVelo login, URL points at the gateway.
 	res, m = doReq(t, "POST", env.base+"/api/cards/"+id+"/start", cookie, nil)
 	if res.StatusCode != http.StatusOK {
 		t.Fatalf("start gitvelo = %d %v", res.StatusCode, m)
 	}
-	if !env.backend.lastNoAuth {
-		t.Fatal("proxy-mode start should pass noAuth=true")
-	}
-	if want := "http://127.0.0.1:" + strconv.Itoa(gwPort) + "/"; m["url"] != want {
-		t.Fatalf("gitvelo proxy url = %v, want %s", m["url"], want)
-	}
-
-	// The proxy switch cannot be flipped while the card runs.
-	res, m = doReq(t, "PATCH", env.base+"/api/cards/"+id, cookie, map[string]any{"proxy": false})
-	if res.StatusCode != http.StatusConflict {
-		t.Fatalf("toggle proxy while running = %d %v, want 409", res.StatusCode, m)
-	}
-
-	// Stop, switch to direct mode, and start again: the server keeps its
-	// own login and the URL is its direct port.
-	res, m = doReq(t, "POST", env.base+"/api/cards/"+id+"/stop", cookie, nil)
-	if res.StatusCode != http.StatusOK {
-		t.Fatalf("stop gitvelo = %d %v", res.StatusCode, m)
-	}
-	res, m = doReq(t, "PATCH", env.base+"/api/cards/"+id, cookie, map[string]any{"proxy": false})
-	if res.StatusCode != http.StatusOK || m["disableProxy"] != true {
-		t.Fatalf("toggle proxy off = %d %v", res.StatusCode, m)
-	}
-	res, m = doReq(t, "POST", env.base+"/api/cards/"+id+"/start", cookie, nil)
-	if res.StatusCode != http.StatusOK {
-		t.Fatalf("start gitvelo direct = %d %v", res.StatusCode, m)
-	}
-	if env.backend.lastNoAuth {
-		t.Fatal("direct-mode start must not pass noAuth")
-	}
 	if m["url"] != "http://127.0.0.1:8000/" {
 		t.Fatalf("gitvelo direct url = %v", m["url"])
 	}
-
-	// Switch back after stopping, then delete.
 	doReq(t, "POST", env.base+"/api/cards/"+id+"/stop", cookie, nil)
-	res, m = doReq(t, "PATCH", env.base+"/api/cards/"+id, cookie, map[string]any{"proxy": true})
-	if res.StatusCode != http.StatusOK {
-		t.Fatalf("toggle proxy back = %d %v", res.StatusCode, m)
-	}
-	res, m = doReq(t, "DELETE", env.base+"/api/cards/"+id, cookie, nil)
-	if res.StatusCode != http.StatusOK {
-		t.Fatalf("delete gitvelo = %d %v", res.StatusCode, m)
+	if res, _ := doReq(t, "DELETE", env.base+"/api/cards/"+id, cookie, nil); res.StatusCode != http.StatusOK {
+		t.Fatalf("delete gitvelo = %d", res.StatusCode)
 	}
 }
 
-// TestGitveloHiddenWhenNotInstalled checks the add-card reason when the
-// gitvelo CLI is missing.
 func TestGitveloHiddenWhenNotInstalled(t *testing.T) {
 	env := newTestEnvFull(t, nil, func(s *api.Service) {
 		s.GitveloBin = func() string { return "" }

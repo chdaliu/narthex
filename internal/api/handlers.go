@@ -1,11 +1,9 @@
 package api
 
 import (
-	"net"
 	"net/http"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 
@@ -16,7 +14,6 @@ import (
 // HandleListCards returns all cards enriched with live status.
 func (s *Service) HandleListCards(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
-	s.reconcileGatewayLocked()
 	cards := make([]CardView, 0, len(s.State.Cards))
 	for _, c := range s.State.Cards {
 		cards = append(cards, s.view(c, r.Host))
@@ -33,10 +30,6 @@ type cardRequest struct {
 	// Dir is the project directory for kinds that point at a project
 	// (mdbook); required for it.
 	Dir string `json:"dir"`
-	// Proxy is the per-card reverse-proxy switch of the proxy-capable
-	// built-in kinds. nil leaves it unchanged; true uses the same-origin
-	// proxy, false the app's direct URL.
-	Proxy *bool `json:"proxy"`
 	// Custom is the complete custom-card configuration. Only used for
 	// kind == "custom"; nil leaves it unchanged on PATCH.
 	Custom *store.CustomCard `json:"custom"`
@@ -90,7 +83,6 @@ func (s *Service) HandleCreateCard(w http.ResponseWriter, r *http.Request) {
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.reconcileGatewayLocked()
 	if kind != store.KindCustom {
 		for _, c := range s.State.Cards {
 			if c.Kind == kind {
@@ -101,10 +93,6 @@ func (s *Service) HandleCreateCard(w http.ResponseWriter, r *http.Request) {
 	}
 	if custom != nil {
 		if errKey := s.validateCustom(custom, ""); errKey != "" {
-			s.writeError(w, http.StatusBadRequest, errKey)
-			return
-		}
-		if errKey := s.ensureCustomGatewayPort(custom, ""); errKey != "" {
 			s.writeError(w, http.StatusBadRequest, errKey)
 			return
 		}
@@ -130,7 +118,6 @@ func (s *Service) HandleCreateCard(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, http.StatusInternalServerError, "err.saveFailed", err.Error())
 		return
 	}
-	s.reconcileGatewayLocked()
 	WriteJSON(w, http.StatusOK, s.view(card, r.Host))
 }
 
@@ -175,14 +162,9 @@ func (s *Service) HandlePatchCard(w http.ResponseWriter, r *http.Request) {
 			s.writeError(w, http.StatusConflict, "err.customEditRunning")
 			return
 		}
-		if errKey := s.ensureCustomGatewayPort(&next, card.ID); errKey != "" {
-			s.writeError(w, http.StatusBadRequest, errKey)
-			return
-		}
 		card.Custom = &next
 		delete(s.autoInstallFailed, card.ID)
 		delete(s.lastErrors, card.ID)
-		s.reconcileGatewayLocked()
 	}
 	if req.Update != nil {
 		if r := s.updates[card.ID]; r != nil && r.running {
@@ -196,19 +178,6 @@ func (s *Service) HandlePatchCard(w http.ResponseWriter, r *http.Request) {
 		card.Update = req.Update
 		delete(s.updates, card.ID)
 		delete(s.lastErrors, card.ID)
-	}
-	if req.Proxy != nil && proxyCapable(card.Kind) && card.Kind != store.KindCustom {
-		// A plain bool cannot distinguish "unset" from false, so the field
-		// is a pointer: only an explicit value flips the switch.
-		//
-		// gitvelo's proxy switch changes how the child server is spawned
-		// (--no-auth on loopback vs its own login on the configured
-		// address), so it cannot be applied to an already running process.
-		if card.Kind == store.KindGitvelo && card.DisableProxy != !*req.Proxy && s.Backend.Status(card.Kind, card.PID, card.Port).Alive {
-			s.writeError(w, http.StatusConflict, "err.gitveloProxyRunning")
-			return
-		}
-		card.DisableProxy = !*req.Proxy
 	}
 	if err := s.save(); err != nil {
 		s.writeError(w, http.StatusInternalServerError, "err.saveFailed", err.Error())
@@ -283,11 +252,6 @@ func (s *Service) HandleDeleteCard(w http.ResponseWriter, r *http.Request) {
 	if card.PID > 0 {
 		s.Backend.Stop(card.PID)
 	}
-	if g := s.customGateways[card.ID]; g != nil {
-		g.Stop()
-		delete(s.customGateways, card.ID)
-		delete(s.customGatewayWanted, card.ID)
-	}
 	delete(s.installs, card.ID)
 	delete(s.updates, card.ID)
 	delete(s.lastErrors, card.ID)
@@ -297,7 +261,6 @@ func (s *Service) HandleDeleteCard(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, http.StatusInternalServerError, "err.saveFailed", err.Error())
 		return
 	}
-	s.reconcileGatewayLocked()
 	WriteJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
@@ -315,7 +278,6 @@ func (s *Service) HandleStartCard(w http.ResponseWriter, r *http.Request) {
 	}
 	card := &s.State.Cards[idx]
 	if s.Backend.Status(card.Kind, card.PID, card.Port).Alive {
-		s.reconcileGatewayLocked()
 		v := s.view(*card, r.Host)
 		s.mu.Unlock()
 		WriteJSON(w, http.StatusOK, v)
@@ -368,7 +330,7 @@ func (s *Service) startCardLocked(card *store.Card, reqHost string) (CardView, s
 	}
 	if card.Kind == store.KindDeepseek {
 		// dsh prints a fresh launch token on every start; record where the
-		// log ends so the gateway never reads the previous process's token.
+		// log ends so the card URL never reads the previous process's token.
 		logPath := filepath.Join(s.Dir, store.LogsDir, card.ID+".log")
 		var offset int64
 		if st, err := os.Stat(logPath); err == nil {
@@ -380,7 +342,6 @@ func (s *Service) startCardLocked(card *store.Card, reqHost string) (CardView, s
 	spec := procman.StartSpec{
 		Card:   *card,
 		Dir:    dir,
-		NoAuth: card.Kind == store.KindGitvelo && !card.DisableProxy,
 		Launch: s.launchFor(*card),
 	}
 	pid, port, err := s.Backend.Start(spec)
@@ -400,7 +361,6 @@ func (s *Service) startCardLocked(card *store.Card, reqHost string) (CardView, s
 		s.Backend.Stop(pid)
 		return CardView{}, "err.saveFailed", err
 	}
-	s.reconcileGatewayLocked()
 	return s.view(*card, reqHost), "", nil
 }
 
@@ -427,7 +387,6 @@ func (s *Service) HandleStopCard(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, http.StatusInternalServerError, "err.saveFailed", err.Error())
 		return
 	}
-	s.reconcileGatewayLocked()
 	WriteJSON(w, http.StatusOK, s.view(*card, r.Host))
 }
 
@@ -643,9 +602,6 @@ func (s *Service) validateCustom(c *store.CustomCard, cardID string) string {
 	if c.ExecMode == store.CustomExecShell && strings.TrimSpace(c.Command) == "" {
 		return "err.customCommandRequired"
 	}
-	if c.ProxyMode != store.CustomProxyOff && c.PortMode == store.CustomPortNone {
-		return "err.customProxyNeedsPort"
-	}
 	if c.PortMode == store.CustomPortFixed {
 		if c.Port < 1 || c.Port > 65535 {
 			return "err.customPortInvalid"
@@ -660,20 +616,6 @@ func (s *Service) validateCustom(c *store.CustomCard, cardID string) string {
 			}
 			if other.Custom.PortMode == store.CustomPortFixed && other.Custom.Port == c.Port {
 				return "err.customPortConflict"
-			}
-		}
-	}
-	if c.ProxyMode == store.CustomProxyGateway && c.GatewayPort != 0 {
-		if c.GatewayPort < 1 || c.GatewayPort > 65535 || c.GatewayPort == s.Config.Port {
-			return "err.customGatewayPortInvalid"
-		}
-		for i := range s.State.Cards {
-			other := &s.State.Cards[i]
-			if other.ID == cardID || other.Kind != store.KindCustom || other.Custom == nil {
-				continue
-			}
-			if other.Custom.ProxyMode == store.CustomProxyGateway && other.Custom.GatewayPort == c.GatewayPort {
-				return "err.customGatewayPortConflict"
 			}
 		}
 	}
@@ -695,44 +637,4 @@ func customRuntimeChanged(cur, next *store.CustomCard) bool {
 		cur.WorkDir != next.WorkDir ||
 		cur.PortMode != next.PortMode ||
 		cur.Port != next.Port
-}
-
-// ensureCustomGatewayPort allocates and persists a preferred gateway port
-// for a custom card in gateway proxy mode. Caller holds s.mu.
-func (s *Service) ensureCustomGatewayPort(c *store.CustomCard, cardID string) string {
-	if c == nil || c.ProxyMode != store.CustomProxyGateway || c.GatewayPort != 0 {
-		return ""
-	}
-	lo, hi := s.Config.Custom.GatewayPortRange[0], s.Config.Custom.GatewayPortRange[1]
-	for p := lo; p <= hi; p++ {
-		if p == s.Config.Port || p == s.Config.Opencode.GatewayPort || p == s.Config.Gitvelo.GatewayPort {
-			continue
-		}
-		used := false
-		for i := range s.State.Cards {
-			other := &s.State.Cards[i]
-			if other.ID == cardID || other.Kind != store.KindCustom || other.Custom == nil {
-				continue
-			}
-			if other.Custom.ProxyMode == store.CustomProxyGateway && other.Custom.GatewayPort == p {
-				used = true
-				break
-			}
-		}
-		if used || !apiPortAvailable(p) {
-			continue
-		}
-		c.GatewayPort = p
-		return ""
-	}
-	return "err.customGatewayPortUnavailable"
-}
-
-func apiPortAvailable(port int) bool {
-	l, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
-	if err != nil {
-		return false
-	}
-	l.Close()
-	return true
 }

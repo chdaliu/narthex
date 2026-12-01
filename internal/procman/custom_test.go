@@ -48,11 +48,10 @@ func TestCustomStartArgsAndAutoPort(t *testing.T) {
 		ID:   "custom1",
 		Kind: store.KindCustom,
 		Custom: &store.CustomCard{
-			ExecMode:  store.CustomExecArgs,
-			Exec:      "python3",
-			Command:   "-m http.server {port} --bind 127.0.0.1",
-			PortMode:  store.CustomPortAuto,
-			ProxyMode: store.CustomProxyOff,
+			ExecMode: store.CustomExecArgs,
+			Exec:     "python3",
+			Command:  "-m http.server {port} --bind 127.0.0.1",
+			PortMode: store.CustomPortAuto,
 		},
 	}
 	pid, port, err := m.Start(StartSpec{Card: card})
@@ -82,11 +81,10 @@ func TestCustomStartShellMode(t *testing.T) {
 		ID:   "custom2",
 		Kind: store.KindCustom,
 		Custom: &store.CustomCard{
-			ExecMode:  store.CustomExecShell,
-			Command:   fmt.Sprintf("python3 -m http.server %d --bind 127.0.0.1", port),
-			PortMode:  store.CustomPortFixed,
-			Port:      port,
-			ProxyMode: store.CustomProxyOff,
+			ExecMode: store.CustomExecShell,
+			Command:  fmt.Sprintf("python3 -m http.server %d --bind 127.0.0.1", port),
+			PortMode: store.CustomPortFixed,
+			Port:     port,
 		},
 	}
 	pid, got, err := m.Start(StartSpec{Card: card})

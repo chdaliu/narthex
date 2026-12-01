@@ -73,10 +73,9 @@
     document.body.appendChild(box);
   }
 
-  // The dashboard's "Open" links target the Narthex gateway (or the app's
-  // own port). In the client those URLs would open without the session
-  // cookie the Go proxy holds, so ask the client for a one-time browser
-  // hand-off instead.
+  // The dashboard's "Open" links target each app's own port. In the
+  // client those URLs must open in the system browser with a one-time
+  // hand-off, so ask the client instead of navigating the webview.
   document.addEventListener("click", async (e) => {
     const a = e.target.closest("a.open-btn, a.detail-link");
     if (!a) return;

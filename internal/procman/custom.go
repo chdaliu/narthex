@@ -133,11 +133,6 @@ func prepareCustom(m *Manager, spec StartSpec) (PreparedLaunch, error) {
 	if host == "" {
 		host = "0.0.0.0"
 	}
-	if c.ProxyMode == store.CustomProxyPath || c.ProxyMode == store.CustomProxyGateway {
-		// Proxied apps must be reachable on the loopback address.
-		host = "127.0.0.1"
-	}
-
 	line := strings.ReplaceAll(c.Command, "{port}", strconv.Itoa(port))
 	line = strings.ReplaceAll(line, "{host}", host)
 	if c.ExecMode == store.CustomExecArgs {

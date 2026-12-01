@@ -73,7 +73,7 @@ type Info struct {
 	DetectedApps              []string
 }
 
-// Engine is a running narthex server with its backend and gateway handlers.
+// Engine is a running narthex server with its backend and HTTP listener.
 type Engine struct {
 	ConfigPath string
 	Config     *store.Config
@@ -88,7 +88,7 @@ type Engine struct {
 }
 
 // Start loads the config (creating one on first run), starts the process
-// backend and the gateway listeners, and binds the HTTP listener.
+// backend and binds the HTTP listener.
 func Start(opts Options) (*Engine, error) {
 	configPath := opts.ConfigPath
 	if configPath == "" {
@@ -205,9 +205,8 @@ func Start(opts Options) (*Engine, error) {
 
 	bindHost := cfg.Hostname
 	if opts.BindHostname != "" {
-		// The desktop client's embedded service must not expose the
-		// dashboard or the gateways on the LAN. Apply the override to the
-		// in-memory config only, after the persisted config was written.
+		// Apply a bind-only override to the in-memory config without
+		// changing the persisted server settings.
 		bindHost = opts.BindHostname
 		cfg.Hostname = opts.BindHostname
 	}
@@ -238,6 +237,7 @@ func Start(opts Options) (*Engine, error) {
 	backend.VscodiumDataDir = DataDirFor(dir, cfg.Vscodium.DataDir, "vscodium-data")
 	backend.VscodeMachineSettingsFile = ResolveFromDir(dir, cfg.Vscode.MachineSettingsFile)
 	backend.VscodiumMachineSettingsFile = ResolveFromDir(dir, cfg.Vscodium.MachineSettingsFile)
+	backend.DeepseekHostname = cfg.Deepseek.Hostname
 	backend.DeepseekPortRange = cfg.Deepseek.PortRange
 	backend.CustomHostname = cfg.Custom.Hostname
 	backend.CustomPortRange = cfg.Custom.PortRange
@@ -253,11 +253,6 @@ func Start(opts Options) (*Engine, error) {
 	svc.Restart = opts.Restart
 	svc.AutostartDisabled = opts.DisableAutostart
 	srv := server.New(cfg, svc)
-	svc.GatewayHandler = srv.GatewayHandler
-	svc.GitveloGatewayHandler = srv.GitveloGatewayHandler
-	svc.DeepseekGatewayHandler = srv.DeepseekGatewayHandler
-	svc.CustomGatewayHandler = srv.CustomGatewayHandler
-	svc.ReconcileGateway()
 
 	info.DetectedApps = DetectedApps(cfg)
 	e := &Engine{
@@ -285,7 +280,7 @@ func (e *Engine) Serve() error {
 	return nil
 }
 
-// Shutdown stops the gateway listeners and closes the HTTP listener.
+// Shutdown releases install/update runs and closes the HTTP listener.
 func (e *Engine) Shutdown() {
 	if e.Service != nil {
 		e.Service.Shutdown()

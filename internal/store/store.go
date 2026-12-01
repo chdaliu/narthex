@@ -29,23 +29,12 @@ const (
 	// server (OPENCODE_SERVER_USERNAME). It is shown on the opencode card
 	// so users can log in to the web UI.
 	OpencodeUsername = "opencode"
-	// DefaultOpencodeGatewayPort is the fixed port the narthex opencode
-	// reverse-proxy gateway binds by default (top of the opencode range),
-	// so the card "Open" URL stays stable across restarts.
-	DefaultOpencodeGatewayPort = 4399
 	// KindMdbook launches an mdBook documentation server; the card points
 	// at a book project (a directory containing book.toml).
 	KindMdbook = "mdbook"
-	// KindGitvelo launches the GitVelo web service. The GitVelo login is
-	// cookie-based, so narthex cannot inject it; instead the server runs
-	// with --no-auth on loopback behind the narthex gateway when the card
-	// uses the reverse proxy (the default), and with its own login when
-	// opened directly (see procman.startGitvelo).
+	// KindGitvelo launches the GitVelo web service. The card opens the
+	// server's own port, and users sign in with GitVelo's own account.
 	KindGitvelo = "gitvelo"
-	// DefaultGitveloGatewayPort is the fixed port the narthex gitvelo
-	// reverse-proxy gateway binds by default, leaving GitVelo's own
-	// conventional web port (26100) to manually started instances.
-	DefaultGitveloGatewayPort = 26101
 	// KindVSCode launches the VS Code web server (`code serve-web`).
 	KindVSCode = "vscode"
 	// KindVSCodium launches the VSCodium web server (`codium serve-web`).
@@ -53,11 +42,9 @@ const (
 	KindVSCodium = "vscodium"
 	// KindDeepseek launches the DeepSeek Harness web UI (`dsh web`). The
 	// CLI only accepts concrete interface literals (wildcards are rejected),
-	// so the child always binds loopback behind the narthex gateway.
+	// so the child always binds loopback and the card URL carries dsh's
+	// per-process launch token.
 	KindDeepseek = "deepseek"
-	// DefaultDeepseekGatewayPort is the fixed port the narthex DeepSeek
-	// Harness reverse-proxy gateway binds by default.
-	DefaultDeepseekGatewayPort = 26102
 	// KindCustom launches a user-defined command. Unlike the built-in kinds,
 	// any number of custom cards may exist (they are identified by ID).
 	KindCustom = "custom"
@@ -84,16 +71,6 @@ const (
 	CustomPortNone = "none"
 )
 
-// Custom card proxy modes (CustomCard.ProxyMode).
-const (
-	// CustomProxyOff opens the app's own direct URL.
-	CustomProxyOff = "off"
-	// CustomProxyPath proxies the app same-origin under /custom/<id>/.
-	CustomProxyPath = "path"
-	// CustomProxyGateway proxies the app on a dedicated per-card listener.
-	CustomProxyGateway = "gateway"
-)
-
 // ComfyUIConfig controls how ComfyUI servers are spawned.
 type ComfyUIConfig struct {
 	// Hostname is the listen address of the ComfyUI server. 0.0.0.0 makes
@@ -110,11 +87,6 @@ type OpencodeConfig struct {
 	Hostname string `json:"hostname"`
 	// PortRange is the range a free port is picked from.
 	PortRange [2]int `json:"portRange"`
-	// GatewayPort is the fixed local port the narthex reverse-proxy
-	// gateway for opencode binds, so the card "Open" URL stays stable
-	// across restarts. When it is occupied a free port is picked instead.
-	// 0 lets the kernel assign an ephemeral port.
-	GatewayPort int `json:"gatewayPort,omitempty"`
 	// Password is the basic-auth password the opencode web server uses
 	// (OPENCODE_SERVER_PASSWORD). Auto-generated on first run; mandatory
 	// because the server binds a non-loopback address.
@@ -136,18 +108,11 @@ type MdbookConfig struct {
 
 // GitveloConfig controls how the GitVelo web server is spawned.
 type GitveloConfig struct {
-	// Hostname is the listen address of the GitVelo server when the card
-	// opens it directly (proxy off). 0.0.0.0 makes it reachable from other
-	// devices on the LAN. With the reverse proxy on the server always
-	// binds 127.0.0.1 and runs with --no-auth, so the port is never
-	// exposed unauthenticated.
+	// Hostname is the listen address of the GitVelo server. 0.0.0.0 makes
+	// it reachable from other devices on the LAN.
 	Hostname string `json:"hostname"`
 	// PortRange is the range a free port is picked from.
 	PortRange [2]int `json:"portRange"`
-	// GatewayPort is the fixed local port the narthex reverse-proxy
-	// gateway for gitvelo binds, so the card "Open" URL stays stable
-	// across restarts. When it is occupied a free port is picked instead.
-	GatewayPort int `json:"gatewayPort,omitempty"`
 }
 
 // VscodeConfig controls how the VS Code web server is spawned.
@@ -199,14 +164,14 @@ type VscodiumConfig struct {
 
 // DeepseekConfig controls how the DeepSeek Harness web UI is spawned.
 type DeepseekConfig struct {
+	// Hostname is the concrete interface dsh binds. dsh rejects wildcards,
+	// so the default is loopback; set a LAN IP to make the direct card URL
+	// reachable from other devices. The card URL carries the per-process
+	// launch token.
+	Hostname string `json:"hostname"`
 	// PortRange is the range a free port is picked from for the dsh web
-	// server. The child always binds 127.0.0.1 (dsh rejects wildcards), so
-	// the port is reached through the narthex gateway only.
+	// server.
 	PortRange [2]int `json:"portRange"`
-	// GatewayPort is the fixed local port the narthex reverse-proxy gateway
-	// for DeepSeek Harness binds, so the card "Open" URL stays stable across
-	// restarts. When it is occupied a free port is picked instead.
-	GatewayPort int `json:"gatewayPort,omitempty"`
 }
 
 // CustomConfig controls user-defined custom cards.
@@ -218,9 +183,6 @@ type CustomConfig struct {
 	// PortRange is the range a free port is picked from when a custom card
 	// uses CustomPortAuto.
 	PortRange [2]int `json:"portRange"`
-	// GatewayPortRange is the range a free gateway port is picked from when
-	// a custom card uses CustomProxyGateway without an explicit port.
-	GatewayPortRange [2]int `json:"gatewayPortRange"`
 	// PathDirs are extra directories appended to the child PATH (and used
 	// by bare program-name lookups). They make tools installed outside the
 	// default PATH (~/.local/bin, ~/go/bin, ...) usable under launchd.
@@ -280,9 +242,8 @@ func DefaultConfig() *Config {
 			PortRange: [2]int{4100, 4299},
 		},
 		Opencode: OpencodeConfig{
-			Hostname:    "0.0.0.0",
-			PortRange:   [2]int{4300, 4499},
-			GatewayPort: DefaultOpencodeGatewayPort,
+			Hostname:  "0.0.0.0",
+			PortRange: [2]int{4300, 4499},
 		},
 		Mdbook: MdbookConfig{
 			Hostname:  "0.0.0.0",
@@ -290,9 +251,8 @@ func DefaultConfig() *Config {
 			Dirs:      []string{},
 		},
 		Gitvelo: GitveloConfig{
-			Hostname:    "0.0.0.0",
-			PortRange:   [2]int{5400, 5599},
-			GatewayPort: DefaultGitveloGatewayPort,
+			Hostname:  "0.0.0.0",
+			PortRange: [2]int{5400, 5599},
 		},
 		Vscode: VscodeConfig{
 			Hostname:  "0.0.0.0",
@@ -303,14 +263,13 @@ func DefaultConfig() *Config {
 			PortRange: [2]int{4700, 4899},
 		},
 		Deepseek: DeepseekConfig{
-			PortRange:   [2]int{4900, 5099},
-			GatewayPort: DefaultDeepseekGatewayPort,
+			Hostname:  "127.0.0.1",
+			PortRange: [2]int{4900, 5099},
 		},
 		Custom: CustomConfig{
-			Hostname:         "0.0.0.0",
-			PortRange:        [2]int{5600, 5799},
-			GatewayPortRange: [2]int{26200, 26299},
-			PathDirs:         []string{},
+			Hostname:  "0.0.0.0",
+			PortRange: [2]int{5600, 5799},
+			PathDirs:  []string{},
 		},
 	}
 }
@@ -385,9 +344,6 @@ func LoadConfig(path string) (*Config, error) {
 	if c.Opencode.PortRange == [2]int{0, 0} {
 		c.Opencode.PortRange = def.Opencode.PortRange
 	}
-	if c.Opencode.GatewayPort == 0 {
-		c.Opencode.GatewayPort = def.Opencode.GatewayPort
-	}
 	if c.Mdbook.Hostname == "" {
 		c.Mdbook.Hostname = def.Mdbook.Hostname
 	}
@@ -399,9 +355,6 @@ func LoadConfig(path string) (*Config, error) {
 	}
 	if c.Gitvelo.PortRange == [2]int{0, 0} {
 		c.Gitvelo.PortRange = def.Gitvelo.PortRange
-	}
-	if c.Gitvelo.GatewayPort == 0 {
-		c.Gitvelo.GatewayPort = def.Gitvelo.GatewayPort
 	}
 	if c.Vscode.Hostname == "" {
 		c.Vscode.Hostname = def.Vscode.Hostname
@@ -415,11 +368,11 @@ func LoadConfig(path string) (*Config, error) {
 	if c.Vscodium.PortRange == [2]int{0, 0} {
 		c.Vscodium.PortRange = def.Vscodium.PortRange
 	}
+	if c.Deepseek.Hostname == "" {
+		c.Deepseek.Hostname = def.Deepseek.Hostname
+	}
 	if c.Deepseek.PortRange == [2]int{0, 0} {
 		c.Deepseek.PortRange = def.Deepseek.PortRange
-	}
-	if c.Deepseek.GatewayPort == 0 {
-		c.Deepseek.GatewayPort = def.Deepseek.GatewayPort
 	}
 	if c.Custom.Hostname == "" {
 		c.Custom.Hostname = def.Custom.Hostname
@@ -427,14 +380,8 @@ func LoadConfig(path string) (*Config, error) {
 	if c.Custom.PortRange == [2]int{0, 0} {
 		c.Custom.PortRange = def.Custom.PortRange
 	}
-	if c.Custom.GatewayPortRange == [2]int{0, 0} {
-		c.Custom.GatewayPortRange = def.Custom.GatewayPortRange
-	}
 	if c.Custom.PortRange[0] <= 0 || c.Custom.PortRange[1] < c.Custom.PortRange[0] {
 		return nil, fmt.Errorf("custom.portRange is invalid: %v", c.Custom.PortRange)
-	}
-	if c.Custom.GatewayPortRange[0] <= 0 || c.Custom.GatewayPortRange[1] < c.Custom.GatewayPortRange[0] {
-		return nil, fmt.Errorf("custom.gatewayPortRange is invalid: %v", c.Custom.GatewayPortRange)
 	}
 	if c.Language == "" {
 		c.Language = def.Language
@@ -470,13 +417,6 @@ type LaunchConfig struct {
 	PortMode string `json:"portMode,omitempty"`
 	// Port is the fixed port in CustomPortFixed mode.
 	Port int `json:"port,omitempty"`
-	// ProxyMode is CustomProxyOff (default), CustomProxyPath or
-	// CustomProxyGateway.
-	ProxyMode string `json:"proxyMode,omitempty"`
-	// GatewayPort is the preferred dedicated gateway port for
-	// CustomProxyGateway; 0 lets narthex allocate one from
-	// custom.gatewayPortRange.
-	GatewayPort int `json:"gatewayPort,omitempty"`
 	// InstallEnabled exposes the install action and the install command.
 	InstallEnabled bool `json:"installEnabled,omitempty"`
 	// InstallAuto runs the install command automatically when a start finds
@@ -514,11 +454,6 @@ type Card struct {
 	// Dir is the project directory the card operates on. Set for kinds that
 	// pick a project (mdbook).
 	Dir string `json:"dir,omitempty"`
-	// DisableProxy turns off the same-origin reverse proxy for the
-	// proxy-capable built-in kinds (mdbook/opencode/gitvelo):
-	// the card then opens the app's own direct URL instead. Missing/false
-	// keeps the proxy on. Custom cards use Custom.ProxyMode instead.
-	DisableProxy bool `json:"disableProxy,omitempty"`
 	// LastPort is the last auto-assigned port of a custom card, so a
 	// CustomPortAuto card keeps a stable URL while that port stays free.
 	LastPort int `json:"lastPort,omitempty"`
@@ -599,9 +534,6 @@ func normalizeCustomCard(c *CustomCard) {
 	}
 	if c.PortMode != CustomPortFixed && c.PortMode != CustomPortNone {
 		c.PortMode = CustomPortAuto
-	}
-	if c.ProxyMode != CustomProxyPath && c.ProxyMode != CustomProxyGateway {
-		c.ProxyMode = CustomProxyOff
 	}
 }
 

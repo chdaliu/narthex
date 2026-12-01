@@ -9,12 +9,6 @@ import (
 	"strconv"
 )
 
-// deepseekHost is the only kind of bind address `dsh web` accepts:
-// a concrete interface literal. Wildcards (0.0.0.0/::) are rejected, so
-// the child always binds loopback and the narthex gateway is the network
-// boundary.
-const deepseekHost = "127.0.0.1"
-
 // deepseekProfilePatch pins the in-app directory browser for the web
 // profile. The adaptive directory picker chooses the OS-native chooser on a
 // local macOS host, which shows an NSOpenPanel on the machine's display —
@@ -33,10 +27,10 @@ const deepseekProfilePatch = `# Narthex: use the in-app directory browser instea
 `
 
 // prepareDeepseek launches the DeepSeek Harness web UI from the dsh CLI:
-// `dsh --profile web --patch <narthex overlay> --host 127.0.0.1 --port <n>
-// --no-open`. The overlay pins the browse directory picker. The CLI prints a
-// per-process launch token (`...?token=...`) that the narthex gateway reads
-// from the log and injects server-side; the browser never sees the token.
+// `dsh --profile web --patch <narthex overlay> --host <hostname> --port <n>
+// --no-open`. The overlay pins the browse directory picker. The CLI prints
+// a per-process launch token (`...?token=...`) that the card URL includes;
+// tokens are never persisted.
 //
 // The working directory dir is the user's home: the web UI lets users pick
 // a workspace.
@@ -53,7 +47,11 @@ func prepareDeepseek(m *Manager, spec StartSpec) (PreparedLaunch, error) {
 	if err != nil {
 		return PreparedLaunch{}, err
 	}
-	return PreparedLaunch{Path: bin, Args: deepseekArgs(port, patchPath), Dir: spec.Dir, Port: port}, nil
+	host := m.DeepseekHostname
+	if host == "" {
+		host = "127.0.0.1"
+	}
+	return PreparedLaunch{Path: bin, Args: deepseekArgs(port, patchPath, host), Dir: spec.Dir, Port: port}, nil
 }
 
 // writeDeepseekPatch materializes the profile overlay in the log directory
@@ -76,8 +74,8 @@ func writeDeepseekPatch(dir string) (string, error) {
 // deepseekArgs returns the arguments that start the DeepSeek Harness web
 // server. `--no-open` keeps the CLI from opening a browser tab on the host;
 // the card's "Open" button is the entry point.
-func deepseekArgs(port int, patchPath string) []string {
-	return []string{"--profile", "web", "--patch", patchPath, "--host", deepseekHost, "--port", strconv.Itoa(port), "--no-open"}
+func deepseekArgs(port int, patchPath, host string) []string {
+	return []string{"--profile", "web", "--patch", patchPath, "--host", host, "--port", strconv.Itoa(port), "--no-open"}
 }
 
 // DetectDeepseek returns the path to the DeepSeek Harness CLI (`dsh`), or ""

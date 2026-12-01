@@ -5,7 +5,6 @@ import (
 	"crypto/subtle"
 	"fmt"
 	"io/fs"
-	"log"
 	"net"
 	"net/http"
 	"net/url"
@@ -17,7 +16,6 @@ import (
 
 	"narthex/internal/auth"
 	"narthex/internal/autostart"
-	"narthex/internal/gateway"
 	"narthex/internal/i18n"
 	"narthex/internal/netutil"
 	"narthex/internal/procman"
@@ -93,41 +91,6 @@ type Service struct {
 	// BootID identifies this process incarnation; it changes on every
 	// restart so the UI can tell the new process apart from the old one.
 	BootID string
-	// GatewayPort is the port the opencode reverse-proxy gateway listens
-	// on; 0 until the listener is bound. It is bound for the whole serve
-	// lifetime so a stale tab always gets an HTTP answer. Managed by
-	// reconcileGateway and wired up in cmd/narthex.
-	GatewayPort int
-	// GatewayHandler builds the opencode gateway handler; injected in
-	// cmd/narthex. When nil (tests), the gateway lifecycle is a no-op.
-	GatewayHandler func() http.Handler
-	// gw is the opencode gateway listener, bound for the serve lifetime.
-	gw gateway.Server
-	// gwWanted is the desired gateway port at the time the listener was
-	// bound; a difference from the configured port marks a pending change
-	// that is applied once the opencode card is restarted.
-	gwWanted int
-	// GitveloGatewayPort is the port the gitvelo reverse-proxy gateway
-	// listens on; 0 until the listener is bound. Like GatewayPort it stays
-	// bound for the whole serve lifetime.
-	GitveloGatewayPort int
-	// GitveloGatewayHandler builds the gitvelo gateway handler; injected
-	// in cmd/narthex. When nil (tests), its lifecycle is a no-op.
-	GitveloGatewayHandler func() http.Handler
-	// gv is the gitvelo gateway listener, bound for the serve lifetime.
-	gv gateway.Server
-	// gvWanted mirrors gwWanted for the gitvelo gateway.
-	gvWanted int
-	// DeepseekGatewayPort is the port the DeepSeek Harness reverse-proxy
-	// gateway listens on; 0 until the listener is bound.
-	DeepseekGatewayPort int
-	// DeepseekGatewayHandler builds the DeepSeek Harness gateway handler;
-	// injected in cmd/narthex. When nil (tests), its lifecycle is a no-op.
-	DeepseekGatewayHandler func() http.Handler
-	// ds is the DeepSeek Harness gateway listener.
-	ds gateway.Server
-	// dsWanted mirrors gwWanted for the DeepSeek Harness gateway.
-	dsWanted int
 	// deepseekTokens caches the per-process launch token parsed from the
 	// card log, keyed by card ID. dsh regenerates it on every start.
 	deepseekTokens map[string]string
@@ -138,16 +101,6 @@ type Service struct {
 	// desktop/mobile client open a running card in the system browser with
 	// an authenticated session (see HandleCreateLaunch).
 	launchTickets map[string]launchTicket
-	// CustomGatewayHandler builds the authenticated gateway handler for one
-	// custom card (dedicated listener). Injected in cmd/narthex; nil in
-	// tests disables custom gateway lifecycle.
-	CustomGatewayHandler func(id string) http.Handler
-	// customGateways holds the dedicated gateway listeners of custom cards
-	// in gateway proxy mode, keyed by card ID, bound for the serve lifetime.
-	customGateways map[string]*gateway.Server
-	// customGatewayWanted records the preferred port each custom gateway
-	// was bound for, so config changes can be applied on restart.
-	customGatewayWanted map[string]int
 	// installs tracks in-flight and finished install runs of custom cards.
 	installs map[string]*installRun
 	// updates tracks in-flight and finished update runs of any card.
@@ -176,9 +129,6 @@ func NewService(dir string, cfg *store.Config, state *store.State, backend procm
 	if cfg.Custom.PortRange == [2]int{0, 0} {
 		cfg.Custom.PortRange = def.Custom.PortRange
 	}
-	if cfg.Custom.GatewayPortRange == [2]int{0, 0} {
-		cfg.Custom.GatewayPortRange = def.Custom.GatewayPortRange
-	}
 	return &Service{
 		Dir:            dir,
 		Config:         cfg,
@@ -193,25 +143,23 @@ func NewService(dir string, cfg *store.Config, state *store.State, backend procm
 		MdbookCreate: func(parent, name string) error {
 			return procman.CreateMdbookProject(procman.DetectMdbook(), parent, name)
 		},
-		GitveloBin:          procman.DetectGitvelo,
-		VscodeBin:           procman.DetectVSCode,
-		VscodiumBin:         procman.DetectVSCodium,
-		DeepseekBin:         procman.DetectDeepseek,
-		BrewManaged:         autostart.BrewManaged,
-		Username:            username,
-		RestartDelay:        500 * time.Millisecond,
-		BootID:              store.RandomID(8),
-		customGateways:      map[string]*gateway.Server{},
-		customGatewayWanted: map[string]int{},
-		installs:            map[string]*installRun{},
-		updates:             map[string]*installRun{},
-		lastErrors:          map[string]string{},
-		autoInstallFailed:   map[string]bool{},
-		installSem:          make(chan struct{}, 1),
-		RunInstall:          procman.RunInstall,
-		deepseekTokens:      map[string]string{},
-		deepseekLogOffsets:  map[string]int64{},
-		launchTickets:       map[string]launchTicket{},
+		GitveloBin:         procman.DetectGitvelo,
+		VscodeBin:          procman.DetectVSCode,
+		VscodiumBin:        procman.DetectVSCodium,
+		DeepseekBin:        procman.DetectDeepseek,
+		BrewManaged:        autostart.BrewManaged,
+		Username:           username,
+		RestartDelay:       500 * time.Millisecond,
+		BootID:             store.RandomID(8),
+		installs:           map[string]*installRun{},
+		updates:            map[string]*installRun{},
+		lastErrors:         map[string]string{},
+		autoInstallFailed:  map[string]bool{},
+		installSem:         make(chan struct{}, 1),
+		RunInstall:         procman.RunInstall,
+		deepseekTokens:     map[string]string{},
+		deepseekLogOffsets: map[string]int64{},
+		launchTickets:      map[string]launchTicket{},
 	}
 }
 
@@ -224,208 +172,17 @@ func (s *Service) lang() i18n.Lang {
 }
 
 // Lang returns the configured UI language under the service lock (used by
-// the opencode gateway for localized errors).
+// callers that need localized errors).
 func (s *Service) Lang() i18n.Lang {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.lang()
 }
 
-// OpencodeGatewayTarget resolves the opencode upstream for the gateway:
-// the loopback address of the running opencode card plus its basic-auth
-// credentials. ok is false when no opencode card is running.
-func (s *Service) OpencodeGatewayTarget() (addr, user, pass string, ok bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.Config.Opencode.Password == "" {
-		return "", "", "", false
-	}
-	for _, c := range s.State.Cards {
-		if c.Kind != store.KindOpencode || c.Port <= 0 {
-			continue
-		}
-		if !s.Backend.Status(c.Kind, c.PID, c.Port).Alive {
-			return "", "", "", false
-		}
-		return net.JoinHostPort("127.0.0.1", strconv.Itoa(c.Port)), store.OpencodeUsername, s.Config.Opencode.Password, true
-	}
-	return "", "", "", false
-}
-
-// MdbookGatewayTarget resolves the running mdBook server for the
-// same-origin proxy: the loopback address of the running mdBook card. ok is
-// false when no mdBook card is running.
-func (s *Service) MdbookGatewayTarget() (addr string, ok bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for _, c := range s.State.Cards {
-		if c.Kind != store.KindMdbook || c.Port <= 0 {
-			continue
-		}
-		if !s.Backend.Status(c.Kind, c.PID, c.Port).Alive {
-			return "", false
-		}
-		return net.JoinHostPort("127.0.0.1", strconv.Itoa(c.Port)), true
-	}
-	return "", false
-}
-
-// GitveloGatewayTarget resolves the running gitvelo server for the
-// same-origin reverse proxy: the loopback address of the running gitvelo
-// card, but only while it runs in proxy mode (--no-auth on loopback).
-// Direct-mode instances keep their own login and are never exposed through
-// the gateway, so ok is false and the gateway answers the stopped page.
-func (s *Service) GitveloGatewayTarget() (addr string, ok bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for _, c := range s.State.Cards {
-		if c.Kind != store.KindGitvelo || c.Port <= 0 {
-			continue
-		}
-		if c.DisableProxy {
-			return "", false
-		}
-		if !s.Backend.Status(c.Kind, c.PID, c.Port).Alive {
-			return "", false
-		}
-		return net.JoinHostPort("127.0.0.1", strconv.Itoa(c.Port)), true
-	}
-	return "", false
-}
-
-// DeepseekGatewayTarget resolves the running DeepSeek Harness web server and
-// its per-process launch token for the gateway. ok is false when the card is
-// stopped or has no port.
-func (s *Service) DeepseekGatewayTarget() (addr, token string, ok bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for _, c := range s.State.Cards {
-		if c.Kind != store.KindDeepseek || c.Port <= 0 {
-			continue
-		}
-		if !s.Backend.Status(c.Kind, c.PID, c.Port).Alive {
-			return "", "", false
-		}
-		return net.JoinHostPort("127.0.0.1", strconv.Itoa(c.Port)), s.deepseekTokenLocked(c), true
-	}
-	return "", "", false
-}
-
-// deepseekTokenLocked returns the cached launch token of a running card,
-// parsing it from the card log on first use. The log offset recorded before
-// the spawn keeps a restarted instance from reusing the previous token.
-// Caller holds s.mu.
-func (s *Service) deepseekTokenLocked(c store.Card) string {
-	if tok := s.deepseekTokens[c.ID]; tok != "" {
-		return tok
-	}
-	logPath := filepath.Join(s.Dir, store.LogsDir, c.ID+".log")
-	tok := procman.DeepseekToken(logPath, s.deepseekLogOffsets[c.ID])
-	if tok != "" {
-		s.deepseekTokens[c.ID] = tok
-	}
-	return tok
-}
-
-// CustomGatewayTarget resolves a running custom card for its dedicated
-// gateway listener. ok is false when the card is stopped, has no port, or is
-// not in gateway proxy mode.
-func (s *Service) CustomGatewayTarget(id string) (addr string, ok bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for i := range s.State.Cards {
-		c := &s.State.Cards[i]
-		if c.ID != id || c.Kind != store.KindCustom || c.Custom == nil {
-			continue
-		}
-		if c.Custom.ProxyMode != store.CustomProxyGateway || c.Port <= 0 {
-			return "", false
-		}
-		if !s.Backend.Status(c.Kind, c.PID, c.Port).Alive {
-			return "", false
-		}
-		return net.JoinHostPort("127.0.0.1", strconv.Itoa(c.Port)), true
-	}
-	return "", false
-}
-
-// CustomPathGatewayTarget resolves a running custom card for the same-origin
-// /custom/<id>/ proxy.
-func (s *Service) CustomPathGatewayTarget(id string) (addr string, ok bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for i := range s.State.Cards {
-		c := &s.State.Cards[i]
-		if c.ID != id || c.Kind != store.KindCustom || c.Custom == nil {
-			continue
-		}
-		if c.Custom.ProxyMode != store.CustomProxyPath || c.Port <= 0 {
-			return "", false
-		}
-		if !s.Backend.Status(c.Kind, c.PID, c.Port).Alive {
-			return "", false
-		}
-		return net.JoinHostPort("127.0.0.1", strconv.Itoa(c.Port)), true
-	}
-	return "", false
-}
-
-// CustomGatewayPort returns the actual bound port of a custom card's
-// dedicated gateway, or 0 when it is not bound.
-func (s *Service) CustomGatewayPort(id string) int {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.customGatewayPortLocked(id)
-}
-
-func (s *Service) customGatewayPortLocked(id string) int {
-	if g := s.customGateways[id]; g != nil {
-		return g.Port()
-	}
-	return 0
-}
-
-// proxyCapable reports whether kind supports the per-card reverse-proxy
-// toggle: its "Open" URL can be either the same-origin narthex proxy or the
-// app's own direct URL.
-func proxyCapable(kind string) bool {
-	switch kind {
-	case store.KindMdbook, store.KindOpencode, store.KindGitvelo, store.KindCustom:
-		return true
-	}
-	return false
-}
-
-// ReconcileGateway binds the opencode and gitvelo gateway listeners if they
-// are not bound yet. Called at serve startup and by the card handlers. The
-// listeners stay bound for the whole serve lifetime: when the app is not
-// running the gateway answers a stopped page (or a login redirect), so a
-// stale tab never lands on a connection-refused blank page.
-func (s *Service) ReconcileGateway() {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.reconcileGatewayLocked()
-}
-
-// Shutdown releases the gateway listeners. It is used by tests; a running
-// serve exits without needing it.
+// Shutdown releases in-flight install/update runs.
 func (s *Service) Shutdown() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.gw.Stop()
-	s.GatewayPort = 0
-	s.gwWanted = 0
-	s.gv.Stop()
-	s.GitveloGatewayPort = 0
-	s.gvWanted = 0
-	s.ds.Stop()
-	s.DeepseekGatewayPort = 0
-	s.dsWanted = 0
-	for id, g := range s.customGateways {
-		g.Stop()
-		delete(s.customGateways, id)
-		delete(s.customGatewayWanted, id)
-	}
 	for _, r := range s.installs {
 		if r.running && r.cancel != nil {
 			r.cancel()
@@ -435,151 +192,6 @@ func (s *Service) Shutdown() {
 		if r.running && r.cancel != nil {
 			r.cancel()
 		}
-	}
-}
-
-// reconcileGatewayLocked binds each gateway if it is not bound, and rebinds
-// it when the configured port changed while no instance of that app was
-// using the current listener. A running card keeps the bound port until it
-// is restarted, so changing the port never drops a live session.
-// Caller holds s.mu.
-func (s *Service) reconcileGatewayLocked() {
-	s.reconcileOpencodeGatewayLocked()
-	s.reconcileGitveloGatewayLocked()
-	s.reconcileDeepseekGatewayLocked()
-	s.reconcileCustomGatewaysLocked()
-}
-
-// reconcileCustomGatewaysLocked keeps one dedicated gateway listener bound
-// for every custom card in gateway proxy mode. Listeners stay bound while the
-// app is stopped so a stale tab receives the localized stopped page. Caller
-// holds s.mu.
-func (s *Service) reconcileCustomGatewaysLocked() {
-	if s.CustomGatewayHandler == nil {
-		return
-	}
-	want := map[string]int{}
-	for i := range s.State.Cards {
-		c := &s.State.Cards[i]
-		if c.Kind != store.KindCustom || c.Custom == nil || c.Custom.ProxyMode != store.CustomProxyGateway {
-			continue
-		}
-		want[c.ID] = c.Custom.GatewayPort
-	}
-	for id, g := range s.customGateways {
-		preferred, keep := want[id]
-		if !keep {
-			g.Stop()
-			delete(s.customGateways, id)
-			delete(s.customGatewayWanted, id)
-			continue
-		}
-		if s.customGatewayWanted[id] != preferred && g.Port() != 0 && !s.customCardRunningLocked(id) {
-			g.Stop()
-			delete(s.customGateways, id)
-			delete(s.customGatewayWanted, id)
-		}
-	}
-	for id, preferred := range want {
-		if s.customGateways[id] != nil {
-			continue
-		}
-		g := &gateway.Server{}
-		p, err := g.Start(s.Config.Hostname, preferred, s.CustomGatewayHandler(id))
-		if err != nil {
-			log.Printf("custom gateway %s: %v", id, err)
-			continue
-		}
-		s.customGateways[id] = g
-		s.customGatewayWanted[id] = preferred
-		if preferred > 0 && p != preferred {
-			log.Printf("custom gateway %s: port %d in use, using %d instead", id, preferred, p)
-		}
-	}
-}
-
-func (s *Service) customCardRunningLocked(id string) bool {
-	for i := range s.State.Cards {
-		c := &s.State.Cards[i]
-		if c.ID == id {
-			return s.Backend.Status(c.Kind, c.PID, c.Port).Alive
-		}
-	}
-	return false
-}
-
-// reconcileOpencodeGatewayLocked is the opencode half of
-// reconcileGatewayLocked. Caller holds s.mu.
-func (s *Service) reconcileOpencodeGatewayLocked() {
-	if s.GatewayHandler == nil {
-		return
-	}
-	want := s.Config.Opencode.GatewayPort
-	if s.gw.Port() != 0 {
-		if s.gwWanted == want || s.opencodeRunningLocked() {
-			return
-		}
-		s.gw.Stop()
-		s.GatewayPort = 0
-	}
-	p, err := s.gw.Start(s.Config.Hostname, want, s.GatewayHandler())
-	if err != nil {
-		log.Printf("gateway: %v", err)
-		return
-	}
-	s.GatewayPort, s.gwWanted = p, want
-	if want > 0 && p != want {
-		log.Printf("gateway: port %d in use, using %d instead", want, p)
-	}
-}
-
-// reconcileGitveloGatewayLocked is the gitvelo half of
-// reconcileGatewayLocked. Caller holds s.mu.
-func (s *Service) reconcileGitveloGatewayLocked() {
-	if s.GitveloGatewayHandler == nil {
-		return
-	}
-	want := s.Config.Gitvelo.GatewayPort
-	if s.gv.Port() != 0 {
-		if s.gvWanted == want || s.gitveloRunningLocked() {
-			return
-		}
-		s.gv.Stop()
-		s.GitveloGatewayPort = 0
-	}
-	p, err := s.gv.Start(s.Config.Hostname, want, s.GitveloGatewayHandler())
-	if err != nil {
-		log.Printf("gitvelo gateway: %v", err)
-		return
-	}
-	s.GitveloGatewayPort, s.gvWanted = p, want
-	if want > 0 && p != want {
-		log.Printf("gitvelo gateway: port %d in use, using %d instead", want, p)
-	}
-}
-
-// reconcileDeepseekGatewayLocked is the DeepSeek Harness half of
-// reconcileGatewayLocked. Caller holds s.mu.
-func (s *Service) reconcileDeepseekGatewayLocked() {
-	if s.DeepseekGatewayHandler == nil {
-		return
-	}
-	want := s.Config.Deepseek.GatewayPort
-	if s.ds.Port() != 0 {
-		if s.dsWanted == want || s.deepseekRunningLocked() {
-			return
-		}
-		s.ds.Stop()
-		s.DeepseekGatewayPort = 0
-	}
-	p, err := s.ds.Start(s.Config.Hostname, want, s.DeepseekGatewayHandler())
-	if err != nil {
-		log.Printf("deepseek gateway: %v", err)
-		return
-	}
-	s.DeepseekGatewayPort, s.dsWanted = p, want
-	if want > 0 && p != want {
-		log.Printf("deepseek gateway: port %d in use, using %d instead", want, p)
 	}
 }
 
@@ -596,14 +208,12 @@ func (s *Service) writeError(w http.ResponseWriter, code int, key string, args .
 // CardCapabilities tells the UI which card actions/fields are available.
 // The API enforces the same policy server-side.
 type CardCapabilities struct {
-	EditBasic       bool `json:"editBasic"`
-	EditLaunch      bool `json:"editLaunch"`
-	EditProxy       bool `json:"editProxy"`
-	EditGatewayPort bool `json:"editGatewayPort"`
-	EditUpdate      bool `json:"editUpdate"`
-	Install         bool `json:"install"`
-	Delete          bool `json:"delete"`
-	StartStop       bool `json:"startStop"`
+	EditBasic  bool `json:"editBasic"`
+	EditLaunch bool `json:"editLaunch"`
+	EditUpdate bool `json:"editUpdate"`
+	Install    bool `json:"install"`
+	Delete     bool `json:"delete"`
+	StartStop  bool `json:"startStop"`
 }
 
 // CardView is a Card enriched with live runtime status.
@@ -624,9 +234,9 @@ type CardView struct {
 	LockedFields []string `json:"lockedFields,omitempty"`
 	// Capabilities drives the edit/detail UI.
 	Capabilities CardCapabilities `json:"capabilities"`
-	// APIURL is the direct (non-gateway) base URL of a running opencode
-	// server, for remote API clients such as `opencode attach` or the SDK.
-	// Only set for opencode cards.
+	// APIURL is the direct base URL of a running opencode server, for
+	// remote API clients such as `opencode attach` or the SDK. Only set for
+	// opencode cards.
 	APIURL string `json:"apiUrl,omitempty"`
 	// Username and Password are the opencode web basic-auth credentials;
 	// only set for opencode cards.
@@ -664,6 +274,10 @@ func (s *Service) view(c store.Card, reqHost string) CardView {
 	case store.KindVSCodium:
 		// The web UI asks for the connection token only (no username).
 		v.Password = s.Config.Vscodium.ConnectionToken
+	case store.KindDeepseek:
+		// dsh gates its first request with a per-process token; expose it
+		// on the card for direct access and copy it into the URL below.
+		v.Password = s.deepseekTokenLocked(c)
 	}
 	if r := s.installs[c.ID]; r != nil {
 		v.Installing = r.running
@@ -686,11 +300,7 @@ func (s *Service) view(c store.Card, reqHost string) CardView {
 		// is built from the visitor's request host so it works from other
 		// devices. An explicitly configured internal network address wins
 		// over the request host.
-		proxy := proxyCapable(c.Kind) && !c.DisableProxy
-		if c.Kind == store.KindCustom && c.Custom != nil {
-			proxy = c.Custom.ProxyMode != store.CustomProxyOff
-		}
-		v.URL = s.instanceURL(reqHost, c, proxy)
+		v.URL = s.instanceURL(reqHost, c)
 		if c.Kind == store.KindOpencode {
 			v.APIURL = s.directURL(reqHost, c.Kind, c.Port)
 		}
@@ -711,9 +321,8 @@ func (s *Service) launchFor(c store.Card) *store.LaunchConfig {
 		return &cp
 	}
 	l := &store.LaunchConfig{
-		ExecMode:  store.CustomExecArgs,
-		PortMode:  store.CustomPortAuto,
-		ProxyMode: s.presetProxyMode(c),
+		ExecMode: store.CustomExecArgs,
+		PortMode: store.CustomPortAuto,
 	}
 	switch c.Kind {
 	case store.KindComfyUI:
@@ -728,7 +337,7 @@ func (s *Service) launchFor(c store.Card) *store.LaunchConfig {
 		l.WorkDir = c.Dir
 	case store.KindGitvelo:
 		l.Exec = "gitvelo"
-		l.Command = "serve [--no-auth] --host {host} --port {port}"
+		l.Command = "serve --host {host} --port {port}"
 	case store.KindVSCode:
 		l.Exec = "code"
 		l.Command = "serve-web --host {host} --port {port} --connection-token …"
@@ -737,39 +346,9 @@ func (s *Service) launchFor(c store.Card) *store.LaunchConfig {
 		l.Command = "serve-web --host {host} --port {port} --connection-token …"
 	case store.KindDeepseek:
 		l.Exec = "dsh"
-		l.Command = "web --host 127.0.0.1 --port {port} --no-open"
-	}
-	switch c.Kind {
-	case store.KindOpencode:
-		l.GatewayPort = s.Config.Opencode.GatewayPort
-	case store.KindGitvelo:
-		l.GatewayPort = s.Config.Gitvelo.GatewayPort
-	case store.KindDeepseek:
-		l.GatewayPort = s.Config.Deepseek.GatewayPort
+		l.Command = fmt.Sprintf("web --host %s --port {port} --no-open", s.Config.Deepseek.Hostname)
 	}
 	return l
-}
-
-// presetProxyMode maps the legacy DisableProxy toggle to a proxy mode for
-// the read-only preset view.
-func (s *Service) presetProxyMode(c store.Card) string {
-	if c.Kind == store.KindDeepseek {
-		// dsh binds loopback only, so the preset always shows the gateway.
-		return store.CustomProxyGateway
-	}
-	if !proxyCapable(c.Kind) {
-		return store.CustomProxyOff
-	}
-	if c.DisableProxy {
-		return store.CustomProxyOff
-	}
-	switch c.Kind {
-	case store.KindMdbook:
-		return store.CustomProxyPath
-	case store.KindOpencode, store.KindGitvelo:
-		return store.CustomProxyGateway
-	}
-	return store.CustomProxyOff
 }
 
 // lockedLaunchFields lists the launch fields a built-in preset refuses to
@@ -785,82 +364,34 @@ func lockedLaunchFields(kind string) []string {
 func capabilitiesFor(kind string) CardCapabilities {
 	if kind == store.KindCustom {
 		return CardCapabilities{
-			EditBasic:       true,
-			EditLaunch:      true,
-			EditProxy:       true,
-			EditGatewayPort: true,
-			EditUpdate:      true,
-			Install:         true,
-			Delete:          true,
-			StartStop:       true,
+			EditBasic:  true,
+			EditLaunch: true,
+			EditUpdate: true,
+			Install:    true,
+			Delete:     true,
+			StartStop:  true,
 		}
 	}
 	return CardCapabilities{
-		EditBasic:       true,
-		EditLaunch:      false,
-		EditProxy:       proxyCapable(kind),
-		EditGatewayPort: kind == store.KindOpencode || kind == store.KindGitvelo || kind == store.KindDeepseek,
-		EditUpdate:      true,
-		Install:         false,
-		Delete:          true,
-		StartStop:       true,
+		EditBasic:  true,
+		EditLaunch: false,
+		EditUpdate: true,
+		Install:    false,
+		Delete:     true,
+		StartStop:  true,
 	}
 }
 
 // instanceURL builds the base URL for a running card. When an internal
 // network address is configured it is used as-is (it may carry its own
 // port); otherwise the host mirrors how the visitor reached narthex (LAN
-// access) or falls back to loopback. The proxy-capable kinds (mdbook,
-// opencode, gitvelo) return the proxy URL when proxy is on and
-// their direct port URL otherwise; the VS Code-family kinds append their
-// connection token (`?tkn=`) because the server answers 403 without it.
-func (s *Service) instanceURL(reqHost string, card store.Card, proxy bool) string {
+// access) or falls back to loopback. The VS Code-family kinds append their
+// connection token (`?tkn=`) and DeepSeek Harness appends its per-process
+// launch token (`?token=`) because both servers require it.
+func (s *Service) instanceURL(reqHost string, card store.Card) string {
 	kind, port := card.Kind, card.Port
-	if kind == store.KindMdbook && proxy {
-		// mdBook is proxied same-origin under the dashboard listener, so
-		// the book is reachable through the same reverse proxy / tunnel as
-		// narthex with no extra port to expose. The root-relative URL
-		// keeps working behind any host or scheme.
-		return gateway.MdbookPrefix + "/"
-	}
-	if kind == store.KindCustom {
-		if port <= 0 || card.Custom == nil {
-			return ""
-		}
-		switch card.Custom.ProxyMode {
-		case store.CustomProxyPath:
-			return gateway.CustomPrefix + "/" + card.ID + "/"
-		case store.CustomProxyGateway:
-			gp := s.customGatewayPortLocked(card.ID)
-			if gp == 0 {
-				return ""
-			}
-			return s.baseURLForHost(reqHost, s.hostForListen(s.Config.Hostname, reqHost), gp)
-		default:
-			return s.baseURL(reqHost, kind, port)
-		}
-	}
-	if kind == store.KindOpencode && proxy && s.GatewayPort > 0 {
-		port = s.GatewayPort
-	}
-	if kind == store.KindGitvelo && proxy {
-		// The gitvelo gateway binds the dashboard listen address, not
-		// Gitvelo.Hostname (which only shapes the direct-mode server), so
-		// the "Open" URL follows the dashboard's reachability. Without a
-		// bound gateway there is no reachable URL: proxy mode binds the
-		// child to loopback, so its direct port is not a fallback.
-		if s.GitveloGatewayPort == 0 {
-			return ""
-		}
-		return s.baseURLForHost(reqHost, s.hostForListen(s.Config.Hostname, reqHost), s.GitveloGatewayPort)
-	}
-	if kind == store.KindDeepseek {
-		// dsh only accepts a concrete interface literal, so the child is
-		// loopback-bound and always fronted by the dedicated gateway.
-		if s.DeepseekGatewayPort == 0 {
-			return ""
-		}
-		return s.baseURLForHost(reqHost, s.hostForListen(s.Config.Hostname, reqHost), s.DeepseekGatewayPort)
+	if kind == store.KindCustom && port <= 0 {
+		return ""
 	}
 	base := s.baseURL(reqHost, kind, port)
 	if token := s.codeToken(kind); token != "" {
@@ -873,11 +404,38 @@ func (s *Service) instanceURL(reqHost string, card store.Card, proxy bool) strin
 		u.RawQuery = q.Encode()
 		return u.String()
 	}
+	if kind == store.KindDeepseek {
+		if token := s.deepseekTokenLocked(card); token != "" {
+			u, err := url.Parse(base)
+			if err != nil {
+				return base
+			}
+			q := u.Query()
+			q.Set("token", token)
+			u.RawQuery = q.Encode()
+			return u.String()
+		}
+	}
 	return base
 }
 
-// directURL builds the base URL that bypasses the gateway (the app's own
-// listen port), used for the direct opencode API endpoint.
+// deepseekTokenLocked returns dsh's per-process launch token, parsing it
+// from the log after the offset recorded before the current start. Caller
+// holds s.mu.
+func (s *Service) deepseekTokenLocked(c store.Card) string {
+	if tok := s.deepseekTokens[c.ID]; tok != "" {
+		return tok
+	}
+	logPath := filepath.Join(s.Dir, store.LogsDir, c.ID+".log")
+	tok := procman.DeepseekToken(logPath, s.deepseekLogOffsets[c.ID])
+	if tok != "" {
+		s.deepseekTokens[c.ID] = tok
+	}
+	return tok
+}
+
+// directURL builds the app's own direct base URL, used for the opencode API
+// endpoint.
 func (s *Service) directURL(reqHost, kind string, port int) string {
 	return s.baseURL(reqHost, kind, port)
 }
@@ -1173,12 +731,6 @@ func (s *Service) HandleSettings(w http.ResponseWriter, r *http.Request) {
 		PageBackground  string  `json:"pageBackground"`
 		Slogan          *string `json:"slogan"`
 		InternalAddress *string `json:"internalAddress"`
-		GatewayPort     *int    `json:"gatewayPort"`
-		// GitveloGatewayPort is the fixed gateway port for the gitvelo card.
-		GitveloGatewayPort *int `json:"gitveloGatewayPort"`
-		// DeepseekGatewayPort is the fixed gateway port for the DeepSeek
-		// Harness card.
-		DeepseekGatewayPort *int `json:"deepseekGatewayPort"`
 	}
 	if err := readJSON(r, &req); err != nil {
 		s.writeError(w, http.StatusBadRequest, "err.invalidRequest")
@@ -1187,7 +739,6 @@ func (s *Service) HandleSettings(w http.ResponseWriter, r *http.Request) {
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	gatewayChanged := false
 	if req.Language != "" {
 		lang, ok := i18n.Parse(req.Language)
 		if !ok {
@@ -1218,59 +769,15 @@ func (s *Service) HandleSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		s.Config.InternalAddress = addr
 	}
-	if req.GatewayPort != nil {
-		p := *req.GatewayPort
-		if p < 1 || p > 65535 || p == s.Config.Port {
-			s.writeError(w, http.StatusBadRequest, "err.invalidGatewayPort")
-			return
-		}
-		if p != s.Config.Opencode.GatewayPort {
-			// Saved immediately. A running opencode card keeps the bound
-			// port (see reconcileGatewayLocked); the new port applies once
-			// the card is restarted.
-			s.Config.Opencode.GatewayPort = p
-			gatewayChanged = true
-		}
-	}
-	if req.GitveloGatewayPort != nil {
-		p := *req.GitveloGatewayPort
-		if p < 1 || p > 65535 || p == s.Config.Port {
-			s.writeError(w, http.StatusBadRequest, "err.invalidGatewayPort")
-			return
-		}
-		if p != s.Config.Gitvelo.GatewayPort {
-			// Same semantics as the opencode gateway port: a running
-			// gitvelo card keeps the bound port until it is restarted.
-			s.Config.Gitvelo.GatewayPort = p
-			gatewayChanged = true
-		}
-	}
-	if req.DeepseekGatewayPort != nil {
-		p := *req.DeepseekGatewayPort
-		if p < 1 || p > 65535 || p == s.Config.Port {
-			s.writeError(w, http.StatusBadRequest, "err.invalidGatewayPort")
-			return
-		}
-		if p != s.Config.Deepseek.GatewayPort {
-			s.Config.Deepseek.GatewayPort = p
-			gatewayChanged = true
-		}
-	}
 	if err := store.SaveConfig(filepath.Join(s.Dir, store.ConfigFile), s.Config); err != nil {
 		s.writeError(w, http.StatusInternalServerError, "err.saveFailed", err.Error())
 		return
 	}
-	if gatewayChanged {
-		s.reconcileGatewayLocked()
-	}
 	WriteJSON(w, http.StatusOK, map[string]any{
-		"language":            s.Config.Language,
-		"pageBackground":      s.Config.PageBackground,
-		"slogan":              s.sloganValue(),
-		"internalAddress":     s.Config.InternalAddress,
-		"gatewayPort":         s.Config.Opencode.GatewayPort,
-		"gitveloGatewayPort":  s.Config.Gitvelo.GatewayPort,
-		"deepseekGatewayPort": s.Config.Deepseek.GatewayPort,
+		"language":        s.Config.Language,
+		"pageBackground":  s.Config.PageBackground,
+		"slogan":          s.sloganValue(),
+		"internalAddress": s.Config.InternalAddress,
 	})
 }
 
@@ -1357,18 +864,15 @@ func (s *Service) HandleMeta(w http.ResponseWriter, r *http.Request) {
 		store.KindCustom:   s.appInfoFor(store.KindCustom),
 	}
 	WriteJSON(w, http.StatusOK, map[string]any{
-		"icons":               assetNames("assets/icons", ".svg"),
-		"backgrounds":         s.backgrounds(),
-		"apps":                apps,
-		"lang":                s.Config.Language,
-		"pageBackground":      s.Config.PageBackground,
-		"slogan":              s.sloganValue(),
-		"username":            s.Username,
-		"internalAddress":     s.Config.InternalAddress,
-		"lanUrls":             s.lanURLs(),
-		"gatewayPort":         s.Config.Opencode.GatewayPort,
-		"gitveloGatewayPort":  s.Config.Gitvelo.GatewayPort,
-		"deepseekGatewayPort": s.Config.Deepseek.GatewayPort,
+		"icons":           assetNames("assets/icons", ".svg"),
+		"backgrounds":     s.backgrounds(),
+		"apps":            apps,
+		"lang":            s.Config.Language,
+		"pageBackground":  s.Config.PageBackground,
+		"slogan":          s.sloganValue(),
+		"username":        s.Username,
+		"internalAddress": s.Config.InternalAddress,
+		"lanUrls":         s.lanURLs(),
 	})
 }
 

@@ -36,9 +36,8 @@ type Manager struct {
 	// MdbookPortRange is the range a free port is picked from for mdBook
 	// servers.
 	MdbookPortRange [2]int
-	// GitveloHostname is the listen address passed to the GitVelo server
-	// when the card opens it directly (reverse proxy off). Proxy mode
-	// always binds 127.0.0.1 (see startGitvelo).
+	// GitveloHostname is the listen address passed to the GitVelo server;
+	// the card opens it directly with GitVelo's own login.
 	GitveloHostname string
 	// GitveloPortRange is the range a free port is picked from for GitVelo
 	// servers.
@@ -77,6 +76,9 @@ type Manager struct {
 	// VscodiumMachineSettingsFile is the VSCodium equivalent of
 	// VscodeMachineSettingsFile, independent from it.
 	VscodiumMachineSettingsFile string
+	// DeepseekHostname is the concrete interface dsh binds (wildcards are
+	// rejected by dsh).
+	DeepseekHostname string
 	// DeepseekPortRange is the range a free port is picked from for the
 	// DeepSeek Harness web server (always bound to loopback).
 	DeepseekPortRange [2]int

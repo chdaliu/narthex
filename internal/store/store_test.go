@@ -20,7 +20,7 @@ func TestDefaultConfig(t *testing.T) {
 	if c.SessionTTLHours != 720 {
 		t.Fatalf("default session TTL = %d, want 720", c.SessionTTLHours)
 	}
-	if c.Deepseek.PortRange != [2]int{4900, 5099} || c.Deepseek.GatewayPort != DefaultDeepseekGatewayPort {
+	if c.Deepseek.Hostname != "127.0.0.1" || c.Deepseek.PortRange != [2]int{4900, 5099} {
 		t.Fatalf("default deepseek config = %+v", c.Deepseek)
 	}
 }
@@ -82,7 +82,7 @@ func TestLoadConfigNormalizesEmpty(t *testing.T) {
 	if c.SessionTTLHours != 720 {
 		t.Fatalf("empty session TTL should normalize to 720: %d", c.SessionTTLHours)
 	}
-	if c.Deepseek.PortRange != [2]int{4900, 5099} || c.Deepseek.GatewayPort != DefaultDeepseekGatewayPort {
+	if c.Deepseek.Hostname != "127.0.0.1" || c.Deepseek.PortRange != [2]int{4900, 5099} {
 		t.Fatalf("empty deepseek config should be normalized: %+v", c.Deepseek)
 	}
 }
@@ -140,7 +140,7 @@ func TestLoadStateKeepsMultipleCustomCards(t *testing.T) {
 	path := filepath.Join(t.TempDir(), StateFile)
 	s := &State{Cards: []Card{
 		{ID: "c1", Kind: KindCustom, Custom: &CustomCard{Exec: "one"}},
-		{ID: "c2", Kind: KindCustom, Custom: &CustomCard{Exec: "two", ProxyMode: CustomProxyPath}},
+		{ID: "c2", Kind: KindCustom, Custom: &CustomCard{Exec: "two"}},
 		{ID: "c1", Kind: KindCustom, Custom: &CustomCard{Exec: "duplicate"}},
 		{ID: "c3", Kind: KindCustom},
 	}}
@@ -154,11 +154,11 @@ func TestLoadStateKeepsMultipleCustomCards(t *testing.T) {
 	if len(got.Cards) != 3 {
 		t.Fatalf("custom cards = %d, want 3: %+v", len(got.Cards), got.Cards)
 	}
-	if got.Cards[0].Custom == nil || got.Cards[0].Custom.ExecMode != CustomExecArgs || got.Cards[0].Custom.PortMode != CustomPortAuto || got.Cards[0].Custom.ProxyMode != CustomProxyOff {
+	if got.Cards[0].Custom == nil || got.Cards[0].Custom.ExecMode != CustomExecArgs || got.Cards[0].Custom.PortMode != CustomPortAuto {
 		t.Fatalf("custom defaults not normalized: %+v", got.Cards[0].Custom)
 	}
-	if got.Cards[1].Custom == nil || got.Cards[1].Custom.ProxyMode != CustomProxyPath {
-		t.Fatalf("custom proxy mode lost: %+v", got.Cards[1].Custom)
+	if got.Cards[1].Custom == nil || got.Cards[1].Custom.Exec != "two" {
+		t.Fatalf("custom config lost: %+v", got.Cards[1].Custom)
 	}
 	if got.Cards[2].Custom == nil {
 		t.Fatalf("missing custom config not filled: %+v", got.Cards[2])

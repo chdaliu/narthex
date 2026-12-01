@@ -81,16 +81,18 @@ func TestGitveloLifecycle(t *testing.T) {
 	t.Setenv("GV_ARGS_FILE", argsFile)
 	logDir := t.TempDir()
 
-	// Proxy mode: --no-auth on loopback, regardless of the configured host.
+	// The card always opens the app directly: no --no-auth and the
+	// configured listen address.
 	m := &Manager{
 		GitveloHostname:  "0.0.0.0",
 		GitveloPortRange: [2]int{5480, 5499},
 		LogDir:           logDir,
 	}
-	pid, port, err := startForTest(m, "gitvelo", t.TempDir(), "gv1", nil, true)
+	pid, port, err := startForTest(m, "gitvelo", t.TempDir(), "gv1", nil, false)
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer m.Stop(pid)
 	if pid <= 0 || port < 5480 || port > 5499 {
 		t.Fatalf("unexpected pid=%d port=%d", pid, port)
 	}
@@ -99,10 +101,11 @@ func TestGitveloLifecycle(t *testing.T) {
 	}
 	args := readFakeArgs(t, argsFile)
 	joined := strings.Join(args, " ")
-	for _, want := range []string{"serve", "--no-auth", "--host 127.0.0.1", "--port"} {
-		if !strings.Contains(joined, want) {
-			t.Fatalf("proxy-mode args = %q, want %q", joined, want)
-		}
+	if strings.Contains(joined, "--no-auth") {
+		t.Fatalf("direct args must not contain --no-auth: %q", joined)
+	}
+	if !strings.Contains(joined, "--host 0.0.0.0") {
+		t.Fatalf("direct args = %q, want --host 0.0.0.0", joined)
 	}
 
 	deadline := time.Now().Add(5 * time.Second)
@@ -123,27 +126,6 @@ func TestGitveloLifecycle(t *testing.T) {
 	}
 	if m.Status("gitvelo", pid, port).Alive {
 		t.Fatal("gitvelo shim should be dead after stop")
-	}
-
-	// Direct mode: no --no-auth and the configured listen address.
-	os.Remove(argsFile)
-	m = &Manager{
-		GitveloHostname:  "0.0.0.0",
-		GitveloPortRange: [2]int{5480, 5499},
-		LogDir:           t.TempDir(),
-	}
-	pid, port, err = startForTest(m, "gitvelo", t.TempDir(), "gv2", nil, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer m.Stop(pid)
-	args = readFakeArgs(t, argsFile)
-	joined = strings.Join(args, " ")
-	if strings.Contains(joined, "--no-auth") {
-		t.Fatalf("direct-mode args must not contain --no-auth: %q", joined)
-	}
-	if !strings.Contains(joined, "--host 0.0.0.0") {
-		t.Fatalf("direct-mode args = %q, want --host 0.0.0.0", joined)
 	}
 }
 

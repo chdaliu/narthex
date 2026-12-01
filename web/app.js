@@ -32,7 +32,7 @@ const sloganEl = $("#slogan");
 const modalRoot = $("#modal-root");
 const bgEl = $("#bg");
 
-let meta = { icons: [], backgrounds: [], apps: {}, lang: "en", pageBackground: "bg-05", slogan: "", internalAddress: "", lanUrls: [], gatewayPort: 0, gitveloGatewayPort: 0, deepseekGatewayPort: 0 };
+let meta = { icons: [], backgrounds: [], apps: {}, lang: "en", pageBackground: "bg-05", slogan: "", internalAddress: "", lanUrls: [] };
 let cardEls = new Map();
 let bgMap = new Map();
 let lastCards = [];
@@ -231,7 +231,7 @@ function updateSlogan() {
 // isTokenKind reports whether a kind authenticates with a single
 // connection token (no username) instead of basic-auth credentials.
 function isTokenKind(kind) {
-  return kind === "vscode" || kind === "vscodium";
+  return kind === "vscode" || kind === "vscodium" || kind === "deepseek";
 }
 
 // credentialRows builds the copyable credential rows of a card. VS Code
@@ -690,7 +690,6 @@ function detailRows(card) {
     if (launch.command) rows.push(`<div class="detail-row"><span class="detail-label">${t("card.commandLabel")}</span><span class="detail-value"><code>${esc(launch.command)}</code></span></div>`);
     if (launch.workDir) rows.push(`<div class="detail-row"><span class="detail-label">${t("card.workDirLabel")}</span><span class="detail-value"><code>${esc(launch.workDir)}</code></span></div>`);
     if (launch.portMode === "fixed" && launch.port) rows.push(`<div class="detail-row"><span class="detail-label">${t("card.portConfigLabel")}</span><span class="detail-value"><code>${esc(launch.port)}</code></span></div>`);
-    if (launch.proxyMode) rows.push(`<div class="detail-row"><span class="detail-label">${t("card.proxyLabel")}</span><span class="detail-value">${esc(customProxyLabel(launch.proxyMode))}</span></div>`);
     if (card.kind === "custom" && card.custom && card.custom.installEnabled) rows.push(`<div class="detail-row"><span class="detail-label">${t("card.installLabel")}</span><span class="detail-value"><code>${esc(card.custom.installCommand || "")}</code></span></div>`);
   }
   if (card.update && card.update.enabled) {
@@ -918,26 +917,6 @@ function kindIcon(kind) {
 // ALL_KINDS is the canonical order of the app types.
 const ALL_KINDS = ["comfyui", "opencode", "mdbook", "gitvelo", "vscode", "vscodium", "deepseek", "custom"];
 
-// PROXY_KINDS are the built-in kinds whose "Open" URL can be either the
-// same-origin narthex reverse proxy or the app's own direct URL; their card
-// settings show a reverse-proxy toggle. Custom cards use a 3-state select.
-const PROXY_KINDS = ["mdbook", "opencode", "gitvelo"];
-
-// isProxyKind reports whether a built-in kind supports the reverse-proxy
-// toggle.
-function isProxyKind(kind) {
-  return PROXY_KINDS.includes(kind);
-}
-
-// customProxyLabel returns the localized label of a custom proxy mode.
-function customProxyLabel(mode) {
-  switch (mode) {
-    case "path": return t("modal.proxyModePath");
-    case "gateway": return t("modal.proxyModeGateway");
-    default: return t("modal.proxyModeOff");
-  }
-}
-
 // customFieldsHTML renders the custom-card configuration fields. prefix
 // keeps the element IDs unique between the add and edit modals. Built-in
 // cards do not render these fields at all (they have no editable launch
@@ -946,10 +925,8 @@ function customFieldsHTML(prefix, c, opts = {}) {
   c = c || {};
   const execMode = c.execMode || "args";
   const portMode = c.portMode || "auto";
-  const proxyMode = c.proxyMode || "off";
   const locked = !!opts.locked;
   const showInstall = opts.showInstall !== false;
-  const showProxy = opts.showProxy !== false;
   const dis = locked ? " disabled" : "";
   return `
     <div>
@@ -987,21 +964,6 @@ function customFieldsHTML(prefix, c, opts = {}) {
       <input type="number" id="${prefix}-port" min="1" max="65535" value="${c.port || ""}" placeholder="5600"${dis}>
     </div>
     <div class="muted" id="${prefix}-port-hint" style="font-size:12px">${t("modal.portHint")}</div>
-    ${showProxy ? `<div>
-      <div class="field-label">${t("modal.proxyModeLabel")}</div>
-      <select id="${prefix}-proxy-mode" class="btn ghost lang-select" style="width:100%">
-        <option value="off"${proxyMode === "off" ? " selected" : ""}>${t("modal.proxyModeOff")}</option>
-        <option value="path"${proxyMode === "path" ? " selected" : ""}>${t("modal.proxyModePath")}</option>
-        <option value="gateway"${proxyMode === "gateway" ? " selected" : ""}>${t("modal.proxyModeGateway")}</option>
-      </select>
-      <div class="muted" style="font-size:12px;margin-top:4px">${t("modal.proxyModeHint")}</div>
-      <div class="muted" id="${prefix}-proxy-warning" style="font-size:12px;margin-top:4px;color:#ffb86b"${proxyMode === "path" ? "" : " hidden"}>${t("modal.proxyPathWarning")}</div>
-    </div>
-    <div id="${prefix}-gateway-row"${proxyMode === "gateway" ? "" : " hidden"}>
-      <div class="field-label">${t("modal.customGatewayPortLabel")}</div>
-      <input type="number" id="${prefix}-gateway-port" min="1" max="65535" value="${c.gatewayPort || ""}" placeholder="26200">
-      <div class="muted" style="font-size:12px;margin-top:4px">${t("modal.customGatewayPortHint")}</div>
-    </div>` : ""}
     ${showInstall ? `<div>
       <label class="slogan-toggle">
         <input type="checkbox" id="${prefix}-install-enabled"${c.installEnabled ? " checked" : ""}> ${t("modal.installEnable")}
@@ -1060,9 +1022,6 @@ function bindCustomFields(modal, prefix, opts = {}) {
   const portMode = $(`#${prefix}-port-mode`, modal);
   const portRow = $(`#${prefix}-port-row`, modal);
   const portInput = $(`#${prefix}-port`, modal);
-  const proxyMode = $(`#${prefix}-proxy-mode`, modal);
-  const gatewayRow = $(`#${prefix}-gateway-row`, modal);
-  const proxyWarning = $(`#${prefix}-proxy-warning`, modal);
   const installEnabled = $(`#${prefix}-install-enabled`, modal);
   const installFields = $(`#${prefix}-install-fields`, modal);
   const installAuto = $(`#${prefix}-install-auto`, modal);
@@ -1072,19 +1031,11 @@ function bindCustomFields(modal, prefix, opts = {}) {
     if (commandHint) commandHint.textContent = t(mode.value === "shell" ? "modal.commandShellHint" : "modal.commandArgsHint");
     if (portRow) portRow.hidden = portMode.value !== "fixed";
     if (portInput) portInput.disabled = locked || portMode.value !== "fixed";
-    if (gatewayRow && proxyMode) gatewayRow.hidden = proxyMode.value !== "gateway";
-    if (proxyWarning && proxyMode) proxyWarning.hidden = proxyMode.value !== "path";
     if (installFields && installEnabled) installFields.hidden = !installEnabled.checked;
     if (installAuto && installEnabled) installAuto.disabled = locked || !installEnabled.checked;
-    if (proxyMode && portMode && proxyMode.value !== "off" && portMode.value === "none") {
-      portMode.value = "auto";
-      if (portRow) portRow.hidden = true;
-      if (portInput) portInput.disabled = true;
-    }
   };
   mode.addEventListener("change", sync);
   portMode.addEventListener("change", sync);
-  if (proxyMode) proxyMode.addEventListener("change", sync);
   if (installEnabled) {
     installEnabled.addEventListener("change", () => {
       if (installEnabled.checked && installCommand && !installCommand.value.trim()) {
@@ -1104,8 +1055,6 @@ function bindCustomFields(modal, prefix, opts = {}) {
       workDir: $(`#${prefix}-workdir`, modal).value.trim(),
       portMode: pm,
       port: pm === "fixed" ? parseInt(portInput.value, 10) || 0 : 0,
-      proxyMode: proxyMode ? proxyMode.value : "off",
-      gatewayPort: proxyMode && proxyMode.value === "gateway" ? (parseInt($(`#${prefix}-gateway-port`, modal).value, 10) || 0) : 0,
       installEnabled: installEnabled ? installEnabled.checked : false,
       installAuto: installEnabled && installAuto ? installEnabled.checked && installAuto.checked : false,
       installCommand: installCommand ? installCommand.value : "",
@@ -1280,9 +1229,6 @@ async function openAddModal() {
       alert(t("err.customCommandRequired"));
       return;
     }
-    if (c.proxyMode === "path" && !confirm(t("modal.proxyPathWarning"))) {
-      return;
-    }
     showPickers("Custom");
   });
 
@@ -1425,18 +1371,6 @@ async function openEditModal(card) {
   // Built-in presets have locked launch fields; don't render controls the
   // user cannot use. Only custom cards expose the launch configuration.
   const launchConfig = isCustom ? (card.custom || card.launch) : null;
-  const caps = card.capabilities || {};
-  const canEditProxy = caps.editProxy !== undefined ? caps.editProxy : isProxyKind(card.kind);
-  const canEditLegacyProxy = card.kind !== "custom" && canEditProxy;
-  // Each gateway-backed built-in kind has its own fixed listener; the edit
-  // modal shows the same field with kind-specific copy.
-  const gatewayKinds = {
-    opencode: { label: "modal.gatewayPortLabel", hint: "modal.gatewayPortHint", runningHint: "modal.gatewayPortRunningHint", placeholder: "4399", key: "gatewayPort", metaKey: "gatewayPort" },
-    gitvelo: { label: "modal.gitveloGatewayPortLabel", hint: "modal.gitveloGatewayPortHint", runningHint: "modal.gitveloGatewayPortRunningHint", placeholder: "26101", key: "gitveloGatewayPort", metaKey: "gitveloGatewayPort" },
-    deepseek: { label: "modal.deepseekGatewayPortLabel", hint: "modal.deepseekGatewayPortHint", runningHint: "modal.deepseekGatewayPortRunningHint", placeholder: "26102", key: "deepseekGatewayPort", metaKey: "deepseekGatewayPort" },
-  };
-  const gw = gatewayKinds[card.kind] || null;
-  const canEditGatewayPort = !!gw && caps.editGatewayPort !== false;
   const modal = openModal(`
     <h2>${t("modal.editTitle")} <button type="button" class="modal-close" title="${t("modal.close")}"><img src="/assets/icons/x.svg" alt="${t("modal.close")}"></button></h2>
     <div>
@@ -1455,20 +1389,6 @@ async function openEditModal(card) {
     <div>
       <div id="edit-update-fields">${updateFieldsHTML("edit", card.update)}</div>
     </div>
-    ${canEditGatewayPort ? `
-    <div>
-      <div class="field-label">${t(gw.label)}</div>
-      <input type="number" id="edit-gateway-port" min="1" max="65535" placeholder="${gw.placeholder}" style="margin-top:6px">
-      <div class="muted" id="edit-gateway-port-hint" style="font-size:12px;margin-top:4px">${t(gw.hint)}</div>
-    </div>` : ""}
-    ${canEditLegacyProxy ? `
-    <div>
-      <div class="field-label">${t("modal.proxyLabel")}</div>
-      <label class="slogan-toggle">
-        <input type="checkbox" id="edit-proxy"> ${t("modal.proxyShow")}
-      </label>
-      <div class="muted" id="edit-proxy-hint" style="font-size:12px;margin-top:4px">${t("modal.proxyHint")}</div>
-    </div>` : ""}
     <div class="modal-actions">
       <button type="button" class="btn ghost" id="btn-cancel">${t("modal.cancel")}</button>
       <button type="button" class="btn primary" id="btn-save">${t("modal.save")}</button>
@@ -1479,55 +1399,18 @@ async function openEditModal(card) {
   const bgPicker = bgPickerGrid($("#edit-bg-grid", modal), card.background);
   const customReader = launchConfig ? bindCustomFields(modal, "edit") : null;
   const updateReader = bindUpdateFields(modal, "edit");
-  const isGitvelo = card.kind === "gitvelo";
-  const gwPortInput = canEditGatewayPort ? $("#edit-gateway-port", modal) : null;
-  if (gwPortInput) {
-    gwPortInput.value = meta[gw.metaKey] || "";
-    if (card.running) {
-      $("#edit-gateway-port-hint", modal).textContent = t(gw.runningHint);
-    }
-  }
-  const proxyInput = canEditLegacyProxy ? $("#edit-proxy", modal) : null;
-  if (proxyInput) {
-    // Missing/false disableProxy means the proxy is on by default.
-    proxyInput.checked = !card.disableProxy;
-    // gitvelo's switch changes how its server is spawned (--no-auth on
-    // loopback vs its own login), so it can only be flipped while stopped.
-    if (isGitvelo && card.running) {
-      proxyInput.disabled = true;
-      $("#edit-proxy-hint", modal).textContent = t("modal.proxyGitveloRunningHint");
-    }
-  }
-
   $("#btn-cancel", modal).addEventListener("click", closeModal);
   $("#btn-save", modal).addEventListener("click", async () => {
     const btn = $("#btn-save", modal);
-    const gwValue = gwPortInput ? parseInt(gwPortInput.value, 10) : 0;
-    if (gwPortInput && (!Number.isInteger(gwValue) || gwValue < 1 || gwValue > 65535)) {
-      alert(t("err.invalidGatewayPort"));
-      return;
-    }
-    if (isCustom && customReader && customReader().proxyMode === "path" && !confirm(t("modal.proxyPathWarning"))) {
-      return;
-    }
     const updateValue = updateReader();
     btn.disabled = true;
     try {
-      const gwMeta = gw ? meta[gw.metaKey] : 0;
-      if (gwPortInput && gwValue !== gwMeta) {
-        const res = await api("/api/settings", {
-          method: "POST",
-          body: JSON.stringify({ [gw.key]: gwValue }),
-        });
-        meta[gw.metaKey] = res[gw.metaKey];
-      }
       await api(`/api/cards/${card.id}`, {
         method: "PATCH",
         body: JSON.stringify({
           name: $("#edit-name", modal).value.trim(),
           icon: iconPicker.get(),
           background: bgPicker.get(),
-          ...(proxyInput ? { proxy: proxyInput.checked } : {}),
           ...(isCustom && customReader ? { custom: customReader() } : {}),
           ...(updateValue.enabled || card.update ? { update: updateValue } : {}),
         }),

@@ -288,81 +288,6 @@ autostart 參數:
 		ZHCN: "无效的背景",
 		ZHTW: "無效的背景",
 	},
-	"err.gatewayUnavailable": {
-		EN:   "opencode is not running",
-		ZHCN: "opencode 未运行",
-		ZHTW: "opencode 未執行",
-	},
-	"gateway.stoppedTitle": {
-		EN:   "opencode is not running",
-		ZHCN: "opencode 未运行",
-		ZHTW: "opencode 未執行",
-	},
-	"gateway.stoppedBody": {
-		EN:   "The opencode service has stopped. Returning to the Narthex dashboard...",
-		ZHCN: "opencode 服务已停止,正在返回 Narthex 面板...",
-		ZHTW: "opencode 服務已停止,正在返回 Narthex 面板...",
-	},
-	"gateway.backToDashboard": {
-		EN:   "Back to dashboard",
-		ZHCN: "返回面板",
-		ZHTW: "返回面板",
-	},
-	"gateway.mdbookStoppedTitle": {
-		EN:   "mdBook is not running",
-		ZHCN: "mdBook 未运行",
-		ZHTW: "mdBook 未執行",
-	},
-	"gateway.mdbookStoppedBody": {
-		EN:   "The mdBook service has stopped. Returning to the Narthex dashboard...",
-		ZHCN: "mdBook 服务已停止,正在返回 Narthex 面板...",
-		ZHTW: "mdBook 服務已停止,正在返回 Narthex 面板...",
-	},
-	"gateway.gitveloStoppedTitle": {
-		EN:   "GitVelo is not running",
-		ZHCN: "GitVelo 未运行",
-		ZHTW: "GitVelo 未執行",
-	},
-	"gateway.gitveloStoppedBody": {
-		EN:   "The GitVelo service has stopped. Returning to the Narthex dashboard...",
-		ZHCN: "GitVelo 服务已停止,正在返回 Narthex 面板...",
-		ZHTW: "GitVelo 服務已停止,正在返回 Narthex 面板...",
-	},
-	"err.gitveloGatewayUnavailable": {
-		EN:   "GitVelo is not running",
-		ZHCN: "GitVelo 未运行",
-		ZHTW: "GitVelo 未執行",
-	},
-	"err.gitveloProxyRunning": {
-		EN:   "stop the GitVelo card before switching the reverse proxy (the startup mode changes)",
-		ZHCN: "请先停止 GitVelo 卡片再切换反向代理(启动模式会随之改变)",
-		ZHTW: "請先停止 GitVelo 卡片再切換反向代理(啟動模式會隨之改變)",
-	},
-	"err.deepseekGatewayUnavailable": {
-		EN:   "DeepSeek Harness is not running",
-		ZHCN: "DeepSeek Harness 未运行",
-		ZHTW: "DeepSeek Harness 未執行",
-	},
-	"gateway.deepseekStoppedTitle": {
-		EN:   "DeepSeek Harness is not running",
-		ZHCN: "DeepSeek Harness 未运行",
-		ZHTW: "DeepSeek Harness 未執行",
-	},
-	"gateway.deepseekStoppedBody": {
-		EN:   "The DeepSeek Harness service has stopped. Returning to the Narthex dashboard...",
-		ZHCN: "DeepSeek Harness 服务已停止,正在返回 Narthex 面板...",
-		ZHTW: "DeepSeek Harness 服務已停止,正在返回 Narthex 面板...",
-	},
-	"gateway.customStoppedTitle": {
-		EN:   "custom app is not running",
-		ZHCN: "自定义应用未运行",
-		ZHTW: "自訂應用程式未執行",
-	},
-	"gateway.customStoppedBody": {
-		EN:   "The custom app has stopped. Returning to the Narthex dashboard...",
-		ZHCN: "自定义应用已停止,正在返回 Narthex 面板...",
-		ZHTW: "自訂應用程式已停止,正在返回 Narthex 面板...",
-	},
 	"err.lockedField": {
 		EN:   "this launch field is locked by the built-in preset",
 		ZHCN: "该启动字段由内置预设锁定",
@@ -407,26 +332,6 @@ autostart 參數:
 		EN:   "port %d is already in use",
 		ZHCN: "端口 %d 已被占用",
 		ZHTW: "連接埠 %d 已被佔用",
-	},
-	"err.customProxyNeedsPort": {
-		EN:   "reverse proxy requires a port (do not use port mode none)",
-		ZHCN: "反向代理需要端口(不能选择不使用端口)",
-		ZHTW: "反向代理需要連接埠(不能選擇不使用連接埠)",
-	},
-	"err.customGatewayPortInvalid": {
-		EN:   "invalid gateway port (1-65535, and not the dashboard port)",
-		ZHCN: "无效的网关端口(1-65535,且不能是面板端口)",
-		ZHTW: "無效的閘道連接埠(1-65535,且不能是面板連接埠)",
-	},
-	"err.customGatewayPortConflict": {
-		EN:   "that gateway port is already reserved by another custom card",
-		ZHCN: "该网关端口已被其他自定义卡片占用",
-		ZHTW: "該閘道連接埠已被其他自訂卡片佔用",
-	},
-	"err.customGatewayPortUnavailable": {
-		EN:   "no free custom gateway port in the configured range",
-		ZHCN: "配置范围内没有可用的自定义网关端口",
-		ZHTW: "設定範圍內沒有可用的自訂閘道連接埠",
 	},
 	"err.customEditRunning": {
 		EN:   "stop the custom card before changing its program, command, workdir or port",
@@ -493,11 +398,6 @@ autostart 參數:
 		ZHCN: "内部组网地址最长 253 个字符",
 		ZHTW: "內部組網地址最長 253 個字元",
 	},
-	"err.invalidGatewayPort": {
-		EN:   "invalid gateway port (1-65535, and not the dashboard port)",
-		ZHCN: "无效的网关端口(1-65535,且不能是面板端口)",
-		ZHTW: "無效的閘道連接埠(1-65535,且不能是面板連接埠)",
-	},
 	"err.cardRunning": {
 		EN:   "stop the instance before deleting the card",
 		ZHCN: "请先停止实例再删除卡片",
@@ -549,21 +449,6 @@ autostart 參數:
 		EN:   "OpenCode web password (shown on the OpenCode card): %s",
 		ZHCN: "OpenCode web 密码(显示在 OpenCode 卡片上): %s",
 		ZHTW: "OpenCode web 密碼(顯示在 OpenCode 卡片上): %s",
-	},
-	"msg.opencodeGateway": {
-		EN:   "opencode gateway on %s",
-		ZHCN: "opencode 网关监听 %s",
-		ZHTW: "opencode 閘道監聽 %s",
-	},
-	"msg.gitveloGateway": {
-		EN:   "GitVelo gateway on %s",
-		ZHCN: "GitVelo 网关监听 %s",
-		ZHTW: "GitVelo 閘道監聽 %s",
-	},
-	"msg.deepseekGateway": {
-		EN:   "DeepSeek Harness gateway on %s",
-		ZHCN: "DeepSeek Harness 网关监听 %s",
-		ZHTW: "DeepSeek Harness 閘道監聽 %s",
 	},
 	"msg.vscodeToken": {
 		EN:   "VS Code web connection token (shown on the VS Code card): %s",

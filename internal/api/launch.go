@@ -24,8 +24,8 @@ type launchTicket struct {
 
 // HandleCreateLaunch mints a browser hand-off URL for one running card.
 // The native client calls it through its authenticated API proxy and opens
-// the returned URL with the system browser; the app's own gateway then
-// sees the session cookie set by the claim endpoint.
+// the returned URL with the system browser; the claim endpoint sets the
+// session cookie before redirecting to the app's direct URL.
 func (s *Service) HandleCreateLaunch(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		CardID string `json:"cardId"`
@@ -53,8 +53,7 @@ func (s *Service) HandleCreateLaunch(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, http.StatusConflict, "err.launchNotRunning")
 		return
 	}
-	proxy := proxyCapable(card.Kind) && !card.DisableProxy
-	target := s.instanceURL(r.Host, *card, proxy)
+	target := s.instanceURL(r.Host, *card)
 	if target == "" {
 		s.writeError(w, http.StatusConflict, "err.launchUnavailable")
 		return

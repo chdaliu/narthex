@@ -9,7 +9,6 @@ import (
 
 	"narthex/internal/api"
 	"narthex/internal/auth"
-	"narthex/internal/gateway"
 	"narthex/internal/i18n"
 	"narthex/internal/store"
 	"narthex/web"
@@ -66,78 +65,9 @@ func (s *Server) Handler() http.Handler {
 	protected.HandleFunc("DELETE /api/uploads/{id}", s.svc.HandleUploadDelete)
 	mux.Handle("/api/", s.authMiddleware(protected))
 
-	// The running mdBook server is proxied same-origin on the dashboard
-	// listener so it is reachable through the same reverse proxy / tunnel
-	// as narthex, with no extra port to expose. mdBook's live-reload
-	// websocket lives at a root-absolute path, so it is routed here too.
-	mdbook := s.MdbookHandler()
-	mux.Handle(gateway.MdbookPrefix+"/", mdbook)
-	mux.Handle("/__livereload", mdbook)
-
-	// Custom cards in path proxy mode are proxied same-origin under
-	// /custom/<cardID>/.
-	mux.Handle(gateway.CustomPrefix+"/", s.CustomHandler())
-
 	mux.Handle("/uploads/", s.uploadsHandler())
 	mux.Handle("/", staticHandler())
 	return mux
-}
-
-// MdbookHandler returns the same-origin reverse-proxy handler for the
-// running mdBook server (see gateway.MdbookHandler).
-func (s *Server) MdbookHandler() http.Handler {
-	return gateway.MdbookHandler(s.cfg, s.svc.Lang, func() (string, bool) {
-		return s.svc.MdbookGatewayTarget()
-	})
-}
-
-// CustomHandler returns the same-origin reverse proxy for custom cards in
-// path proxy mode.
-func (s *Server) CustomHandler() http.Handler {
-	return gateway.CustomPathHandler(s.cfg, s.svc.Lang, s.svc.CustomPathGatewayTarget)
-}
-
-// CustomGatewayHandler returns the dedicated-listener reverse proxy for one
-// custom card in gateway proxy mode.
-func (s *Server) CustomGatewayHandler(id string) http.Handler {
-	return gateway.CustomHandler(s.cfg, s.svc.Lang, func() (string, bool) {
-		return s.svc.CustomGatewayTarget(id)
-	})
-}
-
-// GatewayHandler returns the opencode reverse-proxy handler. It is served
-// on a dedicated listener (see cmd/narthex) so opencode's root-absolute
-// paths stay untouched while the browser only ever talks to narthex.
-func (s *Server) GatewayHandler() http.Handler {
-	return gateway.Handler(s.cfg, s.svc.Lang, func() (gateway.Target, bool) {
-		addr, user, pass, ok := s.svc.OpencodeGatewayTarget()
-		if !ok {
-			return gateway.Target{}, false
-		}
-		return gateway.Target{Addr: addr, Username: user, Password: pass}, true
-	})
-}
-
-// GitveloGatewayHandler returns the gitvelo reverse-proxy handler. Like
-// opencode it runs on a dedicated listener, because GitVelo's SPA uses
-// root-absolute paths and its cookie login cannot be injected by narthex;
-// in proxy mode the child runs with --no-auth on loopback instead.
-func (s *Server) GitveloGatewayHandler() http.Handler {
-	return gateway.GitveloHandler(s.cfg, s.svc.Lang, s.svc.GitveloGatewayTarget)
-}
-
-// DeepseekGatewayHandler returns the DeepSeek Harness reverse-proxy handler.
-// dsh serves its SPA from root-absolute paths, binds loopback only and gates
-// the first index request with a per-process launch token, so a dedicated
-// narthex listener injects the token and authenticates the visitor.
-func (s *Server) DeepseekGatewayHandler() http.Handler {
-	return gateway.DeepseekHandler(s.cfg, s.svc.Lang, func() (gateway.DeepseekTarget, bool) {
-		addr, token, ok := s.svc.DeepseekGatewayTarget()
-		if !ok {
-			return gateway.DeepseekTarget{}, false
-		}
-		return gateway.DeepseekTarget{Addr: addr, Token: token}, true
-	})
 }
 
 func (s *Server) authMiddleware(next http.Handler) http.Handler {
@@ -147,9 +77,8 @@ func (s *Server) authMiddleware(next http.Handler) http.Handler {
 			return
 		}
 		if isMutatingMethod(r.Method) && !sameOriginRequest(r, s.cfg) {
-			// A custom app in gateway proxy mode shares the cookie host but
-			// is a different origin; reject its cross-origin mutations (and
-			// install commands) even though the session cookie is sent.
+			// Reject cross-origin browser mutations (and install commands)
+			// even when the session cookie is sent.
 			api.WriteJSON(w, http.StatusForbidden, map[string]string{"error": i18n.T(s.svc.Lang(), "err.crossOrigin")})
 			return
 		}
@@ -188,8 +117,8 @@ func sameOriginRequest(r *http.Request, cfg *store.Config) bool {
 }
 
 // originAllowedHost compares the Origin authority (host:port) with a
-// candidate authority. Ports matter: a custom app on its own gateway port is
-// a different origin even though the host name is the same.
+// candidate authority. Ports matter: a dialog opened from another port is a
+// different origin even though the host name is the same.
 func originAllowedHost(originHost, candidate string) bool {
 	if candidate == "" {
 		return false

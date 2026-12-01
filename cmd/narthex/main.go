@@ -162,15 +162,6 @@ func cmdServe(args []string) error {
 			fmt.Println(L("msg.lanAccess", net.JoinHostPort(lan, strconv.Itoa(e.Config.Port))))
 		}
 	}
-	if e.Service.GatewayPort > 0 {
-		fmt.Println(L("msg.opencodeGateway", displayAddr(e.Config.Hostname, e.Service.GatewayPort)))
-	}
-	if e.Service.GitveloGatewayPort > 0 {
-		fmt.Println(L("msg.gitveloGateway", displayAddr(e.Config.Hostname, e.Service.GitveloGatewayPort)))
-	}
-	if e.Service.DeepseekGatewayPort > 0 {
-		fmt.Println(L("msg.deepseekGateway", displayAddr(e.Config.Hostname, e.Service.DeepseekGatewayPort)))
-	}
 	return e.Serve()
 }
 

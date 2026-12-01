@@ -81,7 +81,7 @@ SHIM
 chmod +x "$TMP/bin/opencode"
 
 # Fake `gitvelo` CLI: mimics `gitvelo serve ...` by serving HTTP on the port
-# given via `--port`; dumps its argv so the test can assert the proxy/direct
+# given via `--port`; dumps its argv so the test can assert the direct
 # startup shape.
 cat > "$TMP/bin/gitvelo" <<'SHIM'
 #!/bin/sh
@@ -399,7 +399,6 @@ assert not c["running"], c' "$ID"
 curl -fsS -b "$COOKIE" -X DELETE "http://127.0.0.1:$PORT/api/cards/$ID" >/dev/null || fail "comfyui delete failed"
 
 echo "== opencode card =="
-# The default card name is capitalized: OpenCode.
 CARD=$(curl -fsS -b "$COOKIE" -H 'Content-Type: application/json' \
   -d '{"kind":"opencode"}' \
   "http://127.0.0.1:$PORT/api/cards")
@@ -407,7 +406,6 @@ ID=$(python3 -c "import sys,json;print(json.loads(sys.argv[1])['id'])" "$CARD")
 [ -n "$ID" ] || fail "no opencode card id in response"
 echo "$CARD" | python3 -c 'import sys,json;c=json.load(sys.stdin);assert c["kind"]=="opencode" and c["icon"]=="terminal" and c["name"]=="OpenCode" and c["username"]=="opencode" and c["password"],c'
 OCOPENCODE_PW=$(echo "$CARD" | python3 -c 'import sys,json;print(json.load(sys.stdin)["password"])')
-# The password is persisted in the config so restarts keep the same one.
 grep -q "\"password\": \"$OCOPENCODE_PW\"" "$CFG" || fail "opencode password not persisted in config"
 curl -fsS -b "$COOKIE" -X POST "http://127.0.0.1:$PORT/api/cards/$ID/start" >/dev/null || fail "opencode start failed"
 RUN="no"
@@ -418,45 +416,20 @@ for _ in $(seq 1 40); do
   sleep 0.5
 done
 [ "$RUN" = "yes" ] || { echo "$STATUS"; fail "opencode app did not become running"; }
-# The spawned opencode is started as `opencode serve` (v2; the fake CLI
-# reports v2), gets the credentials via env and a PATH that shadows the
-# browser opener (no browser tab is opened on the host).
 for _ in $(seq 1 20); do [ -s "$TMP/opencode-env.txt" ] && break; sleep 0.25; done
-[ -s "$TMP/opencode-env.txt" ] || fail "opencode env dump missing: $(cat "$TMP/opencode-env.txt" 2>/dev/null)"
 OC_ENV=$(cat "$TMP/opencode-env.txt")
 echo "$OC_ENV" | grep -q "^serve|opencode|$OCOPENCODE_PW|" || fail "opencode child env wrong: $OC_ENV"
 echo "$OC_ENV" | grep -q "no-open" || fail "opencode child PATH should shadow the browser opener: $OC_ENV"
-echo "$STATUS" | python3 -c "import sys,json;c=[x for x in json.load(sys.stdin)['cards'] if x['id']=='$ID'][0];assert c['password'] and c['username']=='opencode',c"
-# The "Open" URL points at the narthex gateway (no embedded credentials);
-# the direct endpoint is exposed separately for remote API clients.
-GW_URL=$(echo "$STATUS" | python3 -c "import sys,json;c=[x for x in json.load(sys.stdin)['cards'] if x['id']=='$ID'][0];print(c['url'])")
+OC_URL=$(echo "$STATUS" | python3 -c "import sys,json;c=[x for x in json.load(sys.stdin)['cards'] if x['id']=='$ID'][0];print(c['url'])" )
 API_URL=$(echo "$STATUS" | python3 -c "import sys,json;c=[x for x in json.load(sys.stdin)['cards'] if x['id']=='$ID'][0];print(c.get('apiUrl',''))")
-echo "$GW_URL" | python3 -c "import sys,re;assert re.match(r'^http://127\.0\.0\.1:\d+/$', sys.stdin.read().strip()), '$GW_URL'"
-echo "$API_URL" | python3 -c "import sys,re;assert re.match(r'^http://127\.0\.0\.1:\d+/$', sys.stdin.read().strip()), '$API_URL'"
-# The gateway requires the narthex session and proxies when authenticated;
-# the direct API endpoint answers on its own.
-code=$(curl -s -o /dev/null -w '%{http_code}' "$GW_URL")
-[ "$code" = "302" ] || fail "unauthenticated gateway should redirect, got $code"
-code=$(curl -s -o /dev/null -w '%{http_code}' -b "$COOKIE" "$GW_URL")
-[ "$code" = "200" ] || fail "authenticated gateway should proxy, got $code"
-code=$(curl -s -o /dev/null -w '%{http_code}' "$API_URL")
-[ "$code" = "200" ] || fail "direct opencode API endpoint should answer, got $code"
+echo "$OC_URL" | python3 -c "import sys,re;assert re.match(r'^http://127\.0\.0\.1:\d+/$', sys.stdin.read().strip()), '$OC_URL'"
+[ "$OC_URL" = "$API_URL" ] || fail "opencode direct URL and API URL differ: $OC_URL / $API_URL"
+code=$(curl -s -o /dev/null -w '%{http_code}' "$OC_URL")
+[ "$code" = "200" ] || fail "opencode direct endpoint should answer, got $code"
 curl -fsS -b "$COOKIE" -X POST "http://127.0.0.1:$PORT/api/cards/$ID/stop" >/dev/null || fail "opencode stop failed"
-# Stopping opencode keeps the gateway listener bound (whole serve lifetime)
-# so a stale tab gets a login redirect or a stopped page instead of a
-# connection-refused blank page.
-GW_PORT=$(echo "$GW_URL" | python3 -c "import sys,re;m=re.search(r':(\d+)/$',sys.stdin.read().strip());print(m.group(1))")
-code=$(curl -s -o /dev/null -w '%{http_code}' "$GW_URL" || true)
-[ "$code" = "302" ] || fail "gateway after stop should redirect unauthenticated, got $code"
-code=$(curl -s -o /dev/null -w '%{http_code}' -b "$COOKIE" "$GW_URL")
-[ "$code" = "503" ] || fail "gateway after stop should serve a stopped page, got $code"
-body=$(curl -s -b "$COOKIE" "$GW_URL")
-echo "$body" | grep -q "http://127.0.0.1:$PORT/" || fail "stopped page missing dashboard link: $body"
 curl -fsS -b "$COOKIE" -X DELETE "http://127.0.0.1:$PORT/api/cards/$ID" >/dev/null || fail "opencode delete failed"
 
 echo "== gitvelo card =="
-GV_PORT=$(curl -fsS -b "$COOKIE" "http://127.0.0.1:$PORT/api/meta" | python3 -c 'import sys,json;print(json.load(sys.stdin)["gitveloGatewayPort"])')
-[ -n "$GV_PORT" ] || fail "meta should expose gitveloGatewayPort"
 CARD=$(curl -fsS -b "$COOKIE" -H 'Content-Type: application/json' \
   -d '{"kind":"gitvelo"}' "http://127.0.0.1:$PORT/api/cards")
 ID=$(python3 -c "import sys,json;print(json.loads(sys.argv[1])['id'])" "$CARD")
@@ -472,59 +445,18 @@ for _ in $(seq 1 40); do
   sleep 0.5
 done
 [ "$RUN" = "yes" ] || { echo "$STATUS"; fail "gitvelo did not become running"; }
-# The gateway may fall back to a free port when the configured one is
-# occupied (e.g. another narthex instance); use the card's actual URL.
-GV_URL=$(echo "$STATUS" | python3 -c "import sys,json;c=[x for x in json.load(sys.stdin)['cards'] if x['id']=='$ID'][0];print(c['url'])")
-echo "$GV_URL" | python3 -c "import sys,re;assert re.match(r'^http://127\.0\.0\.1:\d+/$', sys.stdin.read().strip()), '$GV_URL'"
+GV_URL=$(echo "$STATUS" | python3 -c "import sys,json;c=[x for x in json.load(sys.stdin)['cards'] if x['id']=='$ID'][0];print(c['url'])" )
 for _ in $(seq 1 20); do [ -s "$TMP/gitvelo-args.txt" ] && break; sleep 0.25; done
 GV_ARGS=$(tr '\n' ' ' < "$TMP/gitvelo-args.txt")
-echo "$GV_ARGS" | grep -q -- "--no-auth" || fail "proxy-mode gitvelo args missing --no-auth: $GV_ARGS"
-echo "$GV_ARGS" | grep -q -- "--host 127.0.0.1" || fail "proxy-mode gitvelo should bind loopback: $GV_ARGS"
-echo "$STATUS" | python3 -c "import sys,json;c=[x for x in json.load(sys.stdin)['cards'] if x['id']=='$ID'][0];assert c['url']=='$GV_URL',c"
+echo "$GV_ARGS" | grep -q -- "--no-auth" && fail "gitvelo must not use --no-auth: $GV_ARGS"
+echo "$GV_ARGS" | grep -q -- "--host 0.0.0.0" || fail "gitvelo should use the configured host: $GV_ARGS"
+echo "$GV_URL" | python3 -c "import sys,re;m=re.search(r':(\d+)/$',sys.stdin.read().strip());assert m and 5400<=int(m.group(1))<=5599"
 code=$(curl -s -o /dev/null -w '%{http_code}' "$GV_URL")
-[ "$code" = "302" ] || fail "unauthenticated gitvelo gateway should redirect, got $code"
-code=$(curl -s -o /dev/null -w '%{http_code}' -b "$COOKIE" "$GV_URL")
-[ "$code" = "200" ] || fail "authenticated gitvelo gateway should proxy, got $code"
-# The proxy switch changes how the server is spawned, so it is rejected
-# while the card runs.
-code=$(curl -s -o /dev/null -w '%{http_code}' -b "$COOKIE" -X PATCH -H 'Content-Type: application/json' \
-  -d '{"proxy":false}' "http://127.0.0.1:$PORT/api/cards/$ID")
-[ "$code" = "409" ] || fail "proxy toggle while running should be 409, got $code"
+[ "$code" = "200" ] || fail "gitvelo direct endpoint should answer, got $code"
 curl -fsS -b "$COOKIE" -X POST "http://127.0.0.1:$PORT/api/cards/$ID/stop" >/dev/null || fail "gitvelo stop failed"
-# The gateway stays bound and serves a localized stopped page.
-code=$(curl -s -o /dev/null -w '%{http_code}' -b "$COOKIE" "$GV_URL")
-[ "$code" = "503" ] || fail "gitvelo gateway after stop should serve a stopped page, got $code"
-curl -s -b "$COOKIE" "$GV_URL" | grep -q "GitVelo" || fail "gitvelo stopped page missing app name"
-# Direct mode (proxy off): the server keeps its own login on the configured
-# address and the card opens its own port.
-curl -fsS -b "$COOKIE" -X PATCH -H 'Content-Type: application/json' \
-  -d '{"proxy":false}' "http://127.0.0.1:$PORT/api/cards/$ID" >/dev/null || fail "gitvelo proxy-off patch failed"
-rm -f "$TMP/gitvelo-args.txt"
-curl -fsS -b "$COOKIE" -X POST "http://127.0.0.1:$PORT/api/cards/$ID/start" >/dev/null || fail "gitvelo direct start failed"
-for _ in $(seq 1 40); do
-  STATUS=$(curl -fsS -b "$COOKIE" "http://127.0.0.1:$PORT/api/cards")
-  RUN=$(echo "$STATUS" | python3 -c "import sys,json;c=[x for x in json.load(sys.stdin)['cards'] if x['id']=='$ID'][0];print('yes' if c['running'] and c['healthy'] else 'no')")
-  [ "$RUN" = "yes" ] && break
-  sleep 0.5
-done
-[ "$RUN" = "yes" ] || { echo "$STATUS"; fail "gitvelo direct mode did not become running"; }
-for _ in $(seq 1 20); do [ -s "$TMP/gitvelo-args.txt" ] && break; sleep 0.25; done
-GV_ARGS=$(tr '\n' ' ' < "$TMP/gitvelo-args.txt")
-echo "$GV_ARGS" | grep -q -- "--no-auth" && fail "direct-mode gitvelo args must not contain --no-auth: $GV_ARGS"
-echo "$GV_ARGS" | grep -q -- "--host 0.0.0.0" || fail "direct-mode gitvelo should use the configured host: $GV_ARGS"
-echo "$STATUS" | python3 -c "
-import sys, json, re
-c = [x for x in json.load(sys.stdin)['cards'] if x['id'] == sys.argv[1]][0]
-m = re.search(r':(\d+)/', c['url'])
-assert m and 5400 <= int(m.group(1)) <= 5599, c" "$ID"
-curl -fsS -b "$COOKIE" -X POST "http://127.0.0.1:$PORT/api/cards/$ID/stop" >/dev/null || fail "gitvelo direct stop failed"
-curl -fsS -b "$COOKIE" -X PATCH -H 'Content-Type: application/json' \
-  -d '{"proxy":true}' "http://127.0.0.1:$PORT/api/cards/$ID" >/dev/null || fail "gitvelo proxy-on patch failed"
 curl -fsS -b "$COOKIE" -X DELETE "http://127.0.0.1:$PORT/api/cards/$ID" >/dev/null || fail "gitvelo delete failed"
 
 echo "== deepseek card =="
-DS_PORT=$(curl -fsS -b "$COOKIE" "http://127.0.0.1:$PORT/api/meta" | python3 -c 'import sys,json;print(json.load(sys.stdin)["deepseekGatewayPort"])')
-[ -n "$DS_PORT" ] || fail "meta should expose deepseekGatewayPort"
 CARD=$(curl -fsS -b "$COOKIE" -H 'Content-Type: application/json' \
   -d '{"kind":"deepseek"}' "http://127.0.0.1:$PORT/api/cards")
 ID=$(python3 -c "import sys,json;print(json.loads(sys.argv[1])['id'])" "$CARD")
@@ -540,8 +472,6 @@ for _ in $(seq 1 40); do
   sleep 0.5
 done
 [ "$RUN" = "yes" ] || { echo "$STATUS"; fail "deepseek did not become running"; }
-DS_URL=$(echo "$STATUS" | python3 -c "import sys,json;c=[x for x in json.load(sys.stdin)['cards'] if x['id']=='$ID'][0];print(c['url'])")
-echo "$DS_URL" | python3 -c "import sys,re;assert re.match(r'^http://127\.0\.0\.1:\d+/$', sys.stdin.read().strip()), '$DS_URL'"
 for _ in $(seq 1 20); do [ -s "$TMP/dsh-args.txt" ] && break; sleep 0.25; done
 DSH_ARGS=$(tr '\n' ' ' < "$TMP/dsh-args.txt")
 echo "$DSH_ARGS" | grep -q -- "--profile web" || fail "deepseek should boot the web profile: $DSH_ARGS"
@@ -549,21 +479,15 @@ echo "$DSH_ARGS" | grep -q -- "--patch " || fail "deepseek args missing the brow
 echo "$DSH_ARGS" | grep -q -- "--host 127.0.0.1" || fail "deepseek should bind loopback: $DSH_ARGS"
 echo "$DSH_ARGS" | grep -q -- "--no-open" || fail "deepseek args missing --no-open: $DSH_ARGS"
 grep -q "dsh-host-directory-picker-browse" "$TMP/logs/dsh-web.patch.yml" || fail "browse-picker patch missing"
-echo "$STATUS" | python3 -c "import sys,json;c=[x for x in json.load(sys.stdin)['cards'] if x['id']=='$ID'][0];assert c['url']=='$DS_URL',c"
-code=$(curl -s -o /dev/null -w '%{http_code}' "$DS_URL")
-[ "$code" = "302" ] || fail "unauthenticated deepseek gateway should redirect, got $code"
-# The gateway injects the per-process launch token, so following the
-# sign-in redirect with a cookie jar lands on the app without a login page.
+DS_URL=$(echo "$STATUS" | python3 -c "import sys,json;c=[x for x in json.load(sys.stdin)['cards'] if x['id']=='$ID'][0];print(c['url'])" )
+DS_TOKEN=$(echo "$STATUS" | python3 -c "import sys,json;c=[x for x in json.load(sys.stdin)['cards'] if x['id']=='$ID'][0];print(c['password'])" )
+echo "$DS_URL" | python3 -c "import sys,re;assert re.search(r'\?token=[A-Za-z0-9]+$', sys.stdin.read().strip()), '$DS_URL'"
+[ -n "$DS_TOKEN" ] || fail "deepseek card should expose the per-process token"
+echo "$DS_URL" | grep -q "token=$DS_TOKEN" || fail "deepseek URL missing token: $DS_URL"
 cp "$COOKIE" "$TMP/ds-cookies.txt"
 code=$(curl -s -o /dev/null -w '%{http_code}' -b "$TMP/ds-cookies.txt" -c "$TMP/ds-cookies.txt" -L "$DS_URL")
-[ "$code" = "200" ] || fail "authenticated deepseek gateway should proxy, got $code"
-# dsh's browser-trust fence rejects a foreign Origin; the gateway strips it.
-code=$(curl -s -o /dev/null -w '%{http_code}' -b "$TMP/ds-cookies.txt" -H "Origin: $DS_URL" "$DS_URL/api/ping")
-[ "$code" = "200" ] || fail "deepseek gateway should strip Origin, got $code"
+[ "$code" = "200" ] || fail "deepseek direct URL with token should answer, got $code"
 curl -fsS -b "$COOKIE" -X POST "http://127.0.0.1:$PORT/api/cards/$ID/stop" >/dev/null || fail "deepseek stop failed"
-code=$(curl -s -o /dev/null -w '%{http_code}' -b "$COOKIE" "$DS_URL")
-[ "$code" = "503" ] || fail "deepseek gateway after stop should serve a stopped page, got $code"
-curl -s -b "$COOKIE" "$DS_URL" | grep -q "DeepSeek Harness" || fail "deepseek stopped page missing app name"
 curl -fsS -b "$COOKIE" -X DELETE "http://127.0.0.1:$PORT/api/cards/$ID" >/dev/null || fail "deepseek delete failed"
 
 echo "== mdbook projects API =="
@@ -600,12 +524,10 @@ for _ in $(seq 1 40); do
   sleep 0.5
 done
 [ "$RUN" = "yes" ] || { echo "$STATUS"; fail "mdbook did not become running"; }
-# The card "Open" URL is same-origin and the book is proxied on the
-# dashboard listener (no extra port to expose).
-echo "$STATUS" | python3 -c "import sys,json;c=[x for x in json.load(sys.stdin)['cards'] if x['id']=='$ID'][0];assert c['url']=='/mdbook/',c"
-code=$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$PORT/mdbook/")
-[ "$code" = "302" ] || fail "unauthenticated mdbook proxy should redirect, got $code"
-curl -fsS -b "$COOKIE" "http://127.0.0.1:$PORT/mdbook/" >/dev/null || fail "mdbook same-origin proxy failed"
+MD_URL=$(echo "$STATUS" | python3 -c "import sys,json;c=[x for x in json.load(sys.stdin)['cards'] if x['id']=='$ID'][0];print(c['url'])" )
+echo "$MD_URL" | python3 -c "import sys,re;m=re.search(r':(\d+)/$',sys.stdin.read().strip());assert m and 4500<=int(m.group(1))<=4699"
+code=$(curl -s -o /dev/null -w '%{http_code}' "$MD_URL")
+[ "$code" = "200" ] || fail "mdbook direct endpoint should answer, got $code"
 curl -fsS -b "$COOKIE" -X POST "http://127.0.0.1:$PORT/api/cards/$ID/stop" >/dev/null || fail "mdbook stop failed"
 curl -fsS -b "$COOKIE" -X DELETE "http://127.0.0.1:$PORT/api/cards/$ID" >/dev/null || fail "mdbook delete failed"
 

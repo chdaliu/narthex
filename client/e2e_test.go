@@ -106,7 +106,7 @@ func TestEndToEndProxyLoginLaunch(t *testing.T) {
 		"kind": "custom", "name": "e2e",
 		"custom": map[string]any{
 			"execMode": "shell", "exec": "/bin/sh", "command": "sleep 30",
-			"portMode": "fixed", "port": cardPort, "proxyMode": "off",
+			"portMode": "fixed", "port": cardPort,
 		},
 	}
 	rec = do("POST", "/api/cards", create, nil)

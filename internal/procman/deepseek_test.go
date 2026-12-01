@@ -10,7 +10,7 @@ import (
 )
 
 func TestDeepseekArgs(t *testing.T) {
-	got := deepseekArgs(4931, "/tmp/dsh.patch.yml")
+	got := deepseekArgs(4931, "/tmp/dsh.patch.yml", "127.0.0.1")
 	want := []string{"--profile", "web", "--patch", "/tmp/dsh.patch.yml", "--host", "127.0.0.1", "--port", "4931", "--no-open"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("deepseekArgs = %v, want %v", got, want)

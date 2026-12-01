@@ -7,8 +7,7 @@ import "narthex/internal/store"
 // launcher.
 func startForTest(m *Manager, kind, dir, id string, hosts []string, noAuth bool) (int, int, error) {
 	return m.Start(StartSpec{
-		Card:   store.Card{ID: id, Kind: kind},
-		Dir:    dir,
-		NoAuth: noAuth,
+		Card: store.Card{ID: id, Kind: kind},
+		Dir:  dir,
 	})
 }
