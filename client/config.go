@@ -39,7 +39,6 @@ func defaultConfig(local bool) *Config {
 	c := &Config{}
 	if local {
 		c.Profiles = []Profile{{ID: "local", Name: "This device", URL: "http://127.0.0.1:9090", Kind: "local"}}
-		c.Active = "local"
 	}
 	return c
 }

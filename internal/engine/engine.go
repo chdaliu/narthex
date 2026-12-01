@@ -278,7 +278,8 @@ func (e *Engine) Serve() error {
 	if e.Listener == nil {
 		return errors.New("engine is not started")
 	}
-	if err := http.Serve(e.Listener, e.Server.Handler()); err != nil && !errors.Is(err, http.ErrServerClosed) {
+	if err := http.Serve(e.Listener, e.Server.Handler()); err != nil &&
+		!errors.Is(err, http.ErrServerClosed) && !errors.Is(err, net.ErrClosed) {
 		return err
 	}
 	return nil

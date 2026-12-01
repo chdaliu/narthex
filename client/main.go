@@ -7,6 +7,7 @@ package main
 import (
 	"log"
 	"net/http"
+	"os"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
@@ -15,6 +16,10 @@ import (
 var version = "0.1.0"
 
 func main() {
+	if maybeRunHeadless(os.Args[1:]) {
+		return
+	}
+
 	// The manager is created after the Wails app so mobile builds can use
 	// the platform storage path for profiles and sessions. The asset
 	// handler is only invoked after Run, by which point mgr is set.

@@ -90,3 +90,37 @@ func TestStartServesAndDetectsExisting(t *testing.T) {
 		t.Fatalf("second start = %v, want ErrAlreadyRunning", err)
 	}
 }
+
+func TestServeReturnsNilOnShutdown(t *testing.T) {
+	port := freePort(t)
+	configPath := filepath.Join(t.TempDir(), store.ConfigFile)
+	writeConfig(t, configPath, port)
+	e, err := engine.Start(engine.Options{ConfigPath: configPath})
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- e.Serve() }()
+	deadline := time.Now().Add(2 * time.Second)
+	for !probeOK(e.URL+"/api/session") && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+	}
+	e.Shutdown()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("Serve after Shutdown = %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Serve did not return after Shutdown")
+	}
+}
+
+func probeOK(url string) bool {
+	resp, err := http.Get(url)
+	if err != nil {
+		return false
+	}
+	resp.Body.Close()
+	return resp.StatusCode == http.StatusOK
+}

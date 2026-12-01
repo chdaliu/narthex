@@ -2,12 +2,12 @@
 
 [中文文档](docs/README.zh-CN.md) · [Agent Guide](docs/agents/)
 
-After entering a username and password, launch and stop your local apps (**ComfyUI servers**, **opencode web**, **mdBook docs**, **GitVelo web**, **VS Code/VSCodium web**, **DeepSeek Harness web**) from the web and jump straight to their web UIs. The same dashboard is available as a **Wails v3 desktop/mobile client**: the desktop app can run the service locally, while phones and other computers connect to a Narthex server over the LAN. Each app type has at most one card, identified by its type: live status, memory usage, one-click start/stop, configurable icon and background. The UI is a minimalist glassmorphism design (translucent panels over a background image) and adapts to any screen size.
+After entering a username and password, launch and stop your local apps (**ComfyUI servers**, **opencode web**, **mdBook docs**, **GitVelo web**, **VS Code/VSCodium web**, **DeepSeek Harness web**) from the web and jump straight to their web UIs. The same dashboard is available as a **Wails v3 desktop/mobile client**: the desktop app sets up and hosts the service locally, while phones (which never host a service) log in to a Narthex server over the LAN. Each app type has at most one card, identified by its type: live status, memory usage, one-click start/stop, configurable icon and background. The UI is a minimalist glassmorphism design (translucent panels over a background image) and adapts to any screen size.
 
 ## Features
 
 - **Super lightweight**: single static binary with the frontend and assets embedded via `go:embed`; ~10 MB idle memory; zero server dependencies except `golang.org/x/crypto` (the optional Wails client lives in a separate Go module)
-- **Native client (Wails v3)**: desktop (macOS/Linux/Windows) and mobile (iOS/Android); multiple server profiles; the dashboard runs inside the client while API calls are proxied to the selected server; desktop builds can also start an in-process Narthex service; card "Open" uses a one-time hand-off so the system browser receives a session without exposing credentials
+- **Native client (Wails v3)**: desktop (macOS/Linux/Windows) and mobile (iOS/Android). Desktop sets up/hosts the local service (port, LAN, credentials, optional autostart) and can also log in to other servers; mobile is login-only. The dashboard runs inside the client while API calls are proxied to the selected server; card "Open" uses a one-time hand-off so the system browser receives a session without exposing credentials
 - **Card management**: editable icons (38 Lucide icons) and backgrounds (8 free photos); one card per built-in app type (`comfyui` / `opencode` / `mdbook` / `gitvelo` / `vscode` / `vscodium` / `deepseek`), plus any number of **custom** cards; no paths involved (except the mdBook card, which points at a book project directory, and custom cards, which carry their own program/command)
 - **Built-in presets**: built-in cards run through the same launch pipeline as custom cards, but their program/command/port/proxy configuration is a **read-only preset** (shown in the detail popup). The edit modal only shows what those cards allow — name, icon, background, the proxy/gateway settings those kinds already supported, and the update command; install actions are custom-only. The API rejects attempts to change locked launch fields
 - **One-click update**: every card can store an update command (default `brew upgrade `), shown in the detail popup and runnable with one click. Updating a running card asks for confirmation; output goes to `logs/<cardID>-update.log`
@@ -114,12 +114,13 @@ The login username and password can also be changed on the dedicated top-bar "Ac
 
 The native client lives in [`client/`](client/) as a **separate Go module** (so the server binary keeps its minimal dependency set). It reuses the exact dashboard UI from `web/`, serves it through the Wails asset server, and proxies `/api/*`, `/uploads/*` and same-origin app paths to the selected Narthex server. The session cookie is held by the client's Go cookie jar, never by the webview.
 
-- **Desktop** (macOS/Linux): can run the Narthex service **in-process** ("This device") or connect to a remote server. Windows builds are remote-only because the server manages processes with Unix process groups.
-- **Mobile** (iOS/Android): remote-only by design; the phone connects to a Narthex server running on a computer.
-- **Profiles**: add any number of servers, switch without restarting, use a self-signed HTTPS certificate if needed.
+- **Desktop** (macOS/Linux): **sets up and hosts the Narthex service** on this computer — choose port, LAN access, dashboard username/password and optional start-at-login, then start/stop/restart it. The same desktop app can also **log in to other servers**. Windows builds are login-only because the server manages processes with Unix process groups.
+- **Mobile** (iOS/Android): **login-only, never hosts a service**. It logs in to a Narthex server running on a desktop and then manages that server's apps with the full dashboard.
+- **Profiles**: add any number of servers, switch without restarting, use a self-signed HTTPS certificate if needed. Adding a server opens a login form; a saved session skips it.
 - **Open with a real browser**: the client asks the server for a one-time `/api/launch` ticket and opens the claim URL in the system browser. The browser gets a short-lived session cookie and is redirected to the running app, so gateway-protected apps (opencode, GitVelo, DeepSeek Harness) open without a second login and the dashboard password is never placed in a URL.
 - **Sessions at rest**: cookies are stored per profile in `<config>/client-sessions.json`, encrypted with a random key in `<config>/client.key` (mode 0600).
-- **First run**: on desktop the local service starts automatically and the generated dashboard password is shown once in the client (and in a banner on the dashboard). If a `narthex serve` is already listening on 9090, the client connects to it and asks for its password instead of starting a second manager.
+- **First run**: the desktop client shows the setup flow instead of silently creating a random service. "Set up local service" configures the server (port, LAN, credentials, optional autostart) and shows the generated password once; "Add a server" logs in to an existing Narthex server. If a `narthex serve` is already listening on the configured port, the client detects it and asks for its password instead of starting a second manager.
+- **Start at login**: on macOS the manager installs a launchd job that runs the same client binary in headless `serve` mode, so the service keeps running (and LAN clients can connect) after the window is closed. The embedded in-window service is used when autostart is off. On Linux there is no autostart integration yet: run `client/bin/Narthex serve --config ~/.config/narthex/config.json` under systemd, or keep the client open.
 - **Connection manager**: open it any time from the server button in the bottom-left corner (or from a fresh launch with no active profile).
 
 Build the client (requires the **Wails v3 CLI** and Go ≥ 1.26; install it with `go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0`):
@@ -137,6 +138,8 @@ wails3 task ios:run       # iOS simulator (Xcode required)
 wails3 task ios:package   # simulator .app; see client/build/ios/Taskfile.yml for device builds
 wails3 task android:run   # Android (JDK + Android SDK/NDK required)
 ```
+
+The client binary doubles as the service launcher: `client/bin/Narthex serve --config ~/.config/narthex/config.json` runs the Narthex server headlessly (this is exactly what the macOS autostart job executes).
 
 The client stores its profiles in `~/.config/narthex/client.json` (or `$XDG_CONFIG_HOME/narthex/client.json`); mobile builds use the app private storage instead. Remote servers must be reachable over the network; bind Narthex with `--hostname 0.0.0.0` (the default) and allow the dashboard port through the firewall.
 

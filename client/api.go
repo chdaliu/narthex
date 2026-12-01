@@ -21,15 +21,6 @@ type profileState struct {
 	Online   bool   `json:"online"`
 }
 
-type localState struct {
-	Supported bool   `json:"supported"`
-	Running   bool   `json:"running"`
-	External  bool   `json:"external"`
-	URL       string `json:"url"`
-	Error     string `json:"error,omitempty"`
-	Password  string `json:"password,omitempty"`
-}
-
 type clientState struct {
 	Lang     string            `json:"lang"`
 	Strings  map[string]string `json:"strings"`
@@ -37,7 +28,7 @@ type clientState struct {
 	Version  string            `json:"version"`
 	Active   string            `json:"active"`
 	Profiles []profileState    `json:"profiles"`
-	Local    localState        `json:"local"`
+	Local    localInfo         `json:"local"`
 }
 
 func (m *Manager) state() clientState {
@@ -45,33 +36,25 @@ func (m *Manager) state() clientState {
 	lang := normalizeLang(m.cfg.Language)
 	active := m.cfg.Active
 	profiles := append([]Profile(nil), m.cfg.Profiles...)
-	local := localState{
-		Supported: localSupported(),
-		Running:   m.localStop != nil,
-		External:  m.localExternal,
-		URL:       m.localURL,
-		Error:     m.localErr,
-		Password:  m.localPassword,
-	}
+	local := m.localInfoLocked()
 	m.localPassword = ""
 	m.mu.Unlock()
 
-	states := make([]profileState, len(profiles))
-	var wg sync.WaitGroup
-	for i, p := range profiles {
-		states[i] = profileState{ID: p.ID, Name: p.Name, URL: p.URL, Kind: p.Kind, Insecure: p.Insecure, Active: p.ID == active}
-		if p.Kind == "local" && local.URL != "" {
-			states[i].URL = local.URL
+	states := make([]profileState, 0, len(profiles))
+	for _, p := range profiles {
+		if p.Kind == "local" {
+			// The local service has its own panel; it is not a remote login.
+			continue
 		}
+		states = append(states, profileState{ID: p.ID, Name: p.Name, URL: p.URL, Kind: p.Kind, Insecure: p.Insecure, Active: p.ID == active})
+	}
+	var wg sync.WaitGroup
+	for i := range states {
 		wg.Add(1)
-		go func(i int, p Profile) {
+		go func(i int) {
 			defer wg.Done()
-			u := p.URL
-			if p.Kind == "local" && local.URL != "" {
-				u = local.URL
-			}
-			states[i].Online = probeServer(u, p.Insecure)
-		}(i, p)
+			states[i].Online = probeServer(states[i].URL, states[i].Insecure)
+		}(i)
 	}
 	wg.Wait()
 
@@ -110,6 +93,40 @@ func (m *Manager) serveClientAPI(w http.ResponseWriter, r *http.Request, path st
 			return
 		}
 		writeJSON(w, http.StatusOK, m.state())
+	case "/api/local/setup":
+		m.postOnly(w, r, func(w http.ResponseWriter, req map[string]any) {
+			port := intValue(req["port"])
+			lan, _ := req["lan"].(bool)
+			username, _ := req["username"].(string)
+			password, _ := req["password"].(string)
+			res, err := m.SetupLocal(LocalSetup{Port: port, LAN: lan, Username: username, Password: password})
+			if err != nil {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": m.errText(err)})
+				return
+			}
+			writeJSON(w, http.StatusOK, res)
+		})
+	case "/api/local/restart":
+		m.postOnly(w, r, func(w http.ResponseWriter, _ map[string]any) {
+			if err := m.RestartLocal(); err != nil {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": m.errText(err)})
+				return
+			}
+			writeJSON(w, http.StatusOK, map[string]any{"ok": true, "url": m.localURL})
+		})
+	case "/api/local/autostart":
+		m.postOnly(w, r, func(w http.ResponseWriter, req map[string]any) {
+			enabled, _ := req["enabled"].(bool)
+			if err := m.SetLocalAutostart(enabled); err != nil {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": m.errText(err)})
+				return
+			}
+			writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+		})
+	case "/api/login":
+		m.postOnly(w, r, m.handleLogin)
+	case "/api/session":
+		m.getOnly(w, r, m.handleSession)
 	case "/api/select":
 		m.postOnly(w, r, func(w http.ResponseWriter, req map[string]any) {
 			id, _ := req["id"].(string)
@@ -159,6 +176,14 @@ func (m *Manager) serveClientAPI(w http.ResponseWriter, r *http.Request, path st
 	default:
 		http.NotFound(w, r)
 	}
+}
+
+func (m *Manager) getOnly(w http.ResponseWriter, r *http.Request, fn func(http.ResponseWriter)) {
+	if r.Method != http.MethodGet {
+		http.NotFound(w, r)
+		return
+	}
+	fn(w)
 }
 
 func (m *Manager) postOnly(w http.ResponseWriter, r *http.Request, fn func(http.ResponseWriter, map[string]any)) {
@@ -287,6 +312,68 @@ func (m *Manager) handleOpen(w http.ResponseWriter, req map[string]any) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (m *Manager) handleLogin(w http.ResponseWriter, req map[string]any) {
+	id, _ := req["id"].(string)
+	username, _ := req["username"].(string)
+	password, _ := req["password"].(string)
+	msg := clientStrings(m.lang())
+	if err := m.Select(id); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": m.errText(err)})
+		return
+	}
+	rte := m.activeRoute()
+	if rte == nil || rte.profile.Kind == "local" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": msg["loginUnsupported"]})
+		return
+	}
+	body, _ := json.Marshal(map[string]string{"username": username, "password": password})
+	var out struct {
+		Error string `json:"error"`
+	}
+	status, err := m.remoteDo(rte, http.MethodPost, "/api/login", bytes.NewReader(body), &out)
+	if err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": msg["unreachable"]})
+		return
+	}
+	if status != http.StatusOK {
+		text := out.Error
+		if text == "" {
+			text = msg["loginFailed"]
+		}
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": text})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (m *Manager) handleSession(w http.ResponseWriter) {
+	rte := m.activeRoute()
+	if rte == nil {
+		writeJSON(w, http.StatusOK, map[string]bool{"authed": false})
+		return
+	}
+	var out struct {
+		Authed bool `json:"authed"`
+	}
+	status, err := m.remoteDo(rte, http.MethodGet, "/api/session", nil, &out)
+	if err != nil || status != http.StatusOK {
+		writeJSON(w, http.StatusOK, map[string]bool{"authed": false})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"authed": out.Authed})
+}
+
+func intValue(v any) int {
+	switch n := v.(type) {
+	case float64:
+		return int(n)
+	case json.Number:
+		i, _ := n.Int64()
+		return int(i)
+	}
+	return 0
 }
 
 func (m *Manager) findCardByURL(r *route, raw string) string {

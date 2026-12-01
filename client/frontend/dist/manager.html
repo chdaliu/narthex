@@ -32,6 +32,14 @@
     </div>
   </header>
 
+  <section id="local-panel" class="panel local-panel" hidden>
+    <div class="panel-head">
+      <h2 data-i18n="localService">Local service</h2>
+      <span id="local-status" class="pill"></span>
+    </div>
+    <div id="local-body"></div>
+  </section>
+
   <div class="grid">
     <section class="panel">
       <h2 data-i18n="servers">Servers</h2>
@@ -63,6 +71,67 @@
     <span data-i18n="version">Version</span> <code id="version">—</code>
   </footer>
 </main>
+
+<div id="setup-modal" class="overlay" hidden>
+  <div class="modal panel" role="dialog" aria-modal="true" aria-labelledby="setup-title">
+    <h2 id="setup-title" data-i18n="setupTitle">Set up the Narthex service</h2>
+    <p id="setup-hint" class="muted" data-i18n="setupHint">Choose where the service listens and the dashboard credentials.</p>
+    <form id="setup-form" class="form">
+      <div class="two-col">
+        <label class="field">
+          <span data-i18n="port">Port</span>
+          <input id="setup-port" type="number" min="1" max="65535" inputmode="numeric" required>
+        </label>
+        <label class="field">
+          <span data-i18n="username">Username</span>
+          <input id="setup-username" type="text" maxlength="32" autocomplete="username" required>
+        </label>
+      </div>
+      <label class="check">
+        <input id="setup-lan" type="checkbox">
+        <span data-i18n="lanAccess">Allow devices on the local network</span>
+      </label>
+      <p class="small muted" data-i18n="lanWarning">LAN access uses plain HTTP; only use it on a network you trust.</p>
+      <label class="field">
+        <span data-i18n="password">Password</span>
+        <input id="setup-password" type="password" minlength="6" autocomplete="new-password">
+      </label>
+      <p id="setup-pw-hint" class="muted small"></p>
+      <label id="setup-autostart-row" class="check">
+        <input id="setup-autostart" type="checkbox">
+        <span data-i18n="startAtLogin">Start the service at login</span>
+      </label>
+      <div class="modal-actions">
+        <button type="button" class="btn ghost" data-close="setup-modal" data-i18n="cancel">Cancel</button>
+        <button type="submit" id="setup-submit" class="btn primary" data-i18n="createAndStart">Create and start</button>
+      </div>
+    </form>
+    <div id="setup-result" class="result" hidden></div>
+  </div>
+</div>
+
+<div id="login-modal" class="overlay" hidden>
+  <div class="modal panel" role="dialog" aria-modal="true" aria-labelledby="login-title">
+    <h2 id="login-title" data-i18n="loginTitle">Log in to this server</h2>
+    <p id="login-hint" class="muted" data-i18n="loginHint">Enter the dashboard username and password.</p>
+    <form id="login-form" class="form">
+      <label class="field">
+        <span data-i18n="username">Username</span>
+        <input id="login-username" type="text" autocomplete="username" required>
+      </label>
+      <label class="field">
+        <span data-i18n="password">Password</span>
+        <input id="login-password" type="password" autocomplete="current-password" required>
+      </label>
+      <p id="login-error" class="error" hidden></p>
+      <div class="modal-actions">
+        <button type="button" class="btn ghost" data-close="login-modal" data-i18n="cancel">Cancel</button>
+        <button type="submit" id="login-submit" class="btn primary" data-i18n="logIn">Log in</button>
+      </div>
+    </form>
+  </div>
+</div>
+
 <div id="toast" class="toast" hidden></div>
 <script src="/__client/manager.js"></script>
 </body>

@@ -1,11 +1,11 @@
 # Narthex — 轻量应用启动面板
 
-输入用户名与密码后,在 Web 端一键启动/停止本机的应用(**ComfyUI 服务器**、**opencode web**、**mdBook 文档**、**GitVelo Web**、**VS Code/VSCodium web**、**DeepSeek Harness web**)并直达其网页界面。同一套面板也以 **Wails v3 桌面/移动客户端**提供:桌面端可直接运行本地服务,手机与其它电脑通过局域网连接 Narthex 服务端。每类应用最多一张卡片,以应用类型为唯一标识:可查看运行状态与内存占用,一键启动/停止;卡片图标与背景可编辑。界面为简约玻璃拟态设计(透明 + 背景图),适配各种设备屏幕。
+输入用户名与密码后,在 Web 端一键启动/停止本机的应用(**ComfyUI 服务器**、**opencode web**、**mdBook 文档**、**GitVelo Web**、**VS Code/VSCodium web**、**DeepSeek Harness web**)并直达其网页界面。同一套面板也以 **Wails v3 桌面/移动客户端**提供:桌面端可搭建并托管本地服务,手机(不在手机上托管服务)通过局域网登录 Narthex 服务端。每类应用最多一张卡片,以应用类型为唯一标识:可查看运行状态与内存占用,一键启动/停止;卡片图标与背景可编辑。界面为简约玻璃拟态设计(透明 + 背景图),适配各种设备屏幕。
 
 ## 特性
 
 - **超级轻量**:单一静态二进制,前端与素材经 `go:embed` 内嵌,空闲内存 ~10 MB;服务端除 `golang.org/x/crypto` 外零依赖(可选 Wails 客户端是独立 Go module)
-- **原生客户端(Wails v3)**:桌面(macOS/Linux/Windows)与移动端(iOS/Android);支持多个服务端配置;客户端内嵌同一套面板,API 经客户端代理到所选服务端;桌面端可启动进程内 Narthex 服务;卡片「打开」使用一次性交接,让系统浏览器获得会话而无需在 URL 中暴露凭据
+- **原生客户端(Wails v3)**:桌面(macOS/Linux/Windows)与移动端(iOS/Android)。桌面端负责搭建/托管本地服务(端口、局域网、账号密码、可选自启),也可登录其它服务端;移动端仅登录。客户端内嵌同一套面板,API 经客户端代理到所选服务端;卡片「打开」使用一次性交接,让系统浏览器获得会话而无需在 URL 中暴露凭据
 - **卡片管理**:图标(38 个 Lucide 图标)与背景(8 张免费图片)可编辑;每个内置应用类型(`comfyui` / `opencode` / `mdbook` / `gitvelo` / `vscode` / `vscodium` / `deepseek`)一张卡片,并支持任意数量的**自定义**卡片(仅 mdBook 卡片含项目目录,自定义卡片保存自己的程序与命令)
 - **内置预设**:内置卡片与自定义卡片走同一套启动管线,但程序/命令/端口/反代配置是**只读预设**(在详情弹窗中展示)。编辑弹窗只显示该类型允许修改的项——名称、图标、背景、该类型原本就支持的反代/网关设置以及更新命令;安装功能仅自定义卡可用。API 会拒绝修改被锁定的启动字段
 - **一键更新**:所有卡片都可保存更新命令(默认 `brew upgrade `),在详情弹窗中显示并可一键执行。运行中的卡片会先二次确认;输出写入 `logs/<卡片ID>-update.log`
@@ -112,12 +112,13 @@ make build            # 构建 build/narthex
 
 原生客户端位于 [`client/`](client/),是**独立 Go module**,因此服务端二进制保持最小依赖。它复用 `web/` 中的同一套面板,经 Wails 资源服务器提供页面,并把 `/api/*`、`/uploads/*` 与同源应用路径代理到所选 Narthex 服务端;会话 Cookie 保存在客户端的 Go cookie jar 中,不进入 webview。
 
-- **桌面端**(macOS/Linux):可**进程内**运行 Narthex 服务(「本机」),也可连接远程服务端。Windows 构建仅作为远程客户端(服务端依赖 Unix 进程组管理)。
-- **移动端**(iOS/Android):按设计仅远程使用,手机连接到电脑上的 Narthex 服务端。
-- **多服务端**:可添加任意数量的服务端并即时切换;支持自签名 HTTPS 证书。
+- **桌面端**(macOS/Linux):**在本机搭建并托管 Narthex 服务**——配置端口、是否允许局域网访问、面板用户名密码与可选登录自启,并可启动/停止/重启;同一个桌面客户端也可**登录其它服务端**。Windows 构建仅支持登录(服务端依赖 Unix 进程组管理)。
+- **移动端**(iOS/Android):**仅登录,不在手机上托管服务**;登录桌面电脑上的 Narthex 服务端后,通过完整面板管理其应用。
+- **多服务端**:可添加任意数量的服务端并即时切换;支持自签名 HTTPS 证书;添加服务端后进入登录表单,已保存会话则直接进入。
 - **用真实浏览器打开**:客户端向服务端申请一次性 `/api/launch` 票据,在系统浏览器打开领取 URL;浏览器获得短时会话 Cookie 后重定向到运行中的应用,因此 opencode、GitVelo、DeepSeek Harness 等网关应用无需二次登录,面板密码也不会出现在 URL 中。
 - **会话落盘加密**:每个配置的 Cookie 存于 `<配置目录>/client-sessions.json`,由 `<配置目录>/client.key`(0600)派生的密钥加密。
-- **首次运行**:桌面端自动启动本地服务,并在客户端(及面板顶部横幅)显示一次自动生成的面板密码。若 9090 端口已有 `narthex serve`,客户端直接连接它并要求输入其密码,不会启动第二个管理器。
+- **首次运行**:桌面端不再静默创建随机服务,而是显示搭建流程。「搭建本地服务」配置端口、局域网、账号密码与可选自启,并显示一次自动生成的密码;「添加服务端」登录已有 Narthex 服务端。若配置端口已有 `narthex serve`,客户端会检测到并要求输入其密码,不会启动第二个管理器。
+- **登录自启**:macOS 上由管理器安装 launchd 任务,以无界面 `serve` 模式运行同一个客户端二进制;关闭窗口后服务与局域网访问继续。未开启自启时则使用窗口内的进程内服务。Linux 暂未集成自启:可用 systemd 运行 `client/bin/Narthex serve --config ~/.config/narthex/config.json`,或保持客户端开启。
 - **连接管理器**:随时点击左下角服务端按钮打开;没有活动配置的新启动也会进入该页面。
 
 构建客户端(需要 **Wails v3 CLI** 与 Go ≥ 1.26;可运行 `go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0`):
@@ -135,6 +136,8 @@ wails3 task ios:run       # iOS 模拟器(需 Xcode)
 wails3 task ios:package   # 模拟器 .app;真机签名见 client/build/ios/Taskfile.yml
 wails3 task android:run   # Android(需 JDK 与 Android SDK/NDK)
 ```
+
+客户端二进制同时也可作为服务启动器:`client/bin/Narthex serve --config ~/.config/narthex/config.json` 以无界面方式运行 Narthex 服务(macOS 自启任务执行的就是这个模式)。
 
 客户端配置存放在 `~/.config/narthex/client.json`(或 `$XDG_CONFIG_HOME/narthex/client.json`);移动端使用应用私有存储。远程服务端需网络可达:以 `--hostname 0.0.0.0` 绑定(默认值),并在防火墙放行面板端口。
 

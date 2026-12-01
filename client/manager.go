@@ -101,20 +101,25 @@ func (m *Manager) SetApp(app *application.App) { m.app = app }
 func (m *Manager) Bootstrap() {
 	m.mu.Lock()
 	activeID := m.cfg.Active
+	known := m.cfg.find(activeID) != nil
+	canHost := localSupported()
+	localConfigured := canHost && m.localConfiguredLocked()
+	if (!canHost && activeID == "local") || (activeID == "local" && !localConfigured) {
+		// First run on desktop, or a stale local profile on mobile: show
+		// the connection manager instead of creating a random service.
+		m.cfg.Active = ""
+		activeID = ""
+		_ = saveConfig(m.cfg)
+	}
 	m.mu.Unlock()
 
-	if localSupported() {
-		m.mu.Lock()
-		known := m.cfg.find(activeID) != nil
-		m.mu.Unlock()
-		if activeID == "" || activeID == "local" || !known {
-			if err := m.StartLocal(); err == nil {
-				_ = m.Select("local")
-				return
-			}
+	if activeID == "local" && localConfigured {
+		if err := m.StartLocal(); err == nil {
+			_ = m.Select("local")
 		}
+		return
 	}
-	if activeID != "" {
+	if activeID != "" && activeID != "local" && known {
 		_ = m.Select(activeID)
 	}
 }
@@ -132,6 +137,9 @@ func (m *Manager) selectLocked(id string) error {
 		return fmt.Errorf("unknown server %q", id)
 	}
 	if p.Kind == "local" {
+		if !m.localConfiguredLocked() {
+			return errors.New(clientStrings(m.cfg.Language)["setupFirst"])
+		}
 		if m.localURL == "" {
 			if err := m.startLocalEngineLocked(); err != nil && m.localURL == "" {
 				return err
@@ -159,6 +167,9 @@ func (m *Manager) StartLocal() error {
 	if !localSupported() {
 		return errors.New(clientStrings(m.cfg.Language)["localUnsupported"])
 	}
+	if !m.localConfiguredLocked() {
+		return errors.New(clientStrings(m.cfg.Language)["setupFirst"])
+	}
 	if m.localURL != "" && m.localStop != nil {
 		return nil
 	}
@@ -166,10 +177,21 @@ func (m *Manager) StartLocal() error {
 	return m.startLocalEngineLocked()
 }
 
-// StopLocal stops the embedded server and clears the local session.
+// StopLocal stops the embedded server and clears the local session. It is
+// the explicit "Stop" action, so the next launch shows the manager rather
+// than starting the service again.
 func (m *Manager) StopLocal() {
+	m.stopLocal(true)
+}
+
+func (m *Manager) stopLocal(clearActive bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.localExternal {
+		// The service was started outside this client (launchd or a CLI
+		// server); only its own manager may stop it.
+		return
+	}
 	if m.localStop != nil {
 		m.localStop()
 		m.localStop = nil
@@ -177,16 +199,17 @@ func (m *Manager) StopLocal() {
 	m.localURL = ""
 	m.localErr = ""
 	m.localExternal = false
-	if m.active != nil && m.active.profile.Kind == "local" {
+	if clearActive && m.active != nil && m.active.profile.Kind == "local" {
 		m.active = nil
 		m.cfg.Active = ""
 		_ = saveConfig(m.cfg)
 	}
 }
 
-// Close releases the embedded server on application shutdown.
+// Close releases the embedded server on application shutdown but keeps the
+// active local profile, so the next launch starts it again.
 func (m *Manager) Close() {
-	m.StopLocal()
+	m.stopLocal(false)
 }
 
 // Forget clears the saved session of a profile.

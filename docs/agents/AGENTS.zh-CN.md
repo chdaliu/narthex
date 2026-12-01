@@ -8,7 +8,7 @@ Narthex 是一个**超级轻量**的本地 Web 仪表盘:输入密码后,以「�
 
 - **极低资源占用**:单一 Go 静态二进制,前端与素材 `go:embed` 内嵌,空闲内存 ~10 MB
 - **最小依赖**:服务端仅链接 `golang.org/x/crypto`(argon2id);**新增服务端依赖必须在此文档说明理由**。可选的 Wails 客户端位于独立 module `client/`,不会被 `cmd/narthex` 导入
-- **原生客户端**:`client/` 用 Wails v3.1 构建桌面(macOS/Linux/Windows)与移动端(iOS/Android)版本,复用同一套 `web/*` 面板。面板由 Wails 资源处理器提供,`/api/*` 经 Go 代理转发到所选服务端,会话 Cookie 只存在 Go cookie jar 中;桌面端可经 `internal/engine` 进程内运行服务端,移动端与 Windows 仅作远程客户端
+- **原生客户端**:`client/` 用 Wails v3.1 构建桌面(macOS/Linux/Windows)与移动端(iOS/Android)版本,复用同一套 `web/*` 面板。面板由 Wails 资源处理器提供,`/api/*` 经 Go 代理转发到所选服务端,会话 Cookie 只存在 Go cookie jar 中;桌面端负责**搭建并托管**服务(进程内或 launchd 无界面 `serve`),也可登录其它服务端;移动端与 Windows 仅作**登录型**远程客户端
 - **按 kind 管理**:每个内置应用类型(`comfyui` / `opencode` / `mdbook` / `gitvelo` / `vscode` / `vscodium` / `deepseek`)至多一张卡片,`Kind` 为唯一标识。`custom` 自定义卡片以 `ID` 为唯一标识且可重复创建,保存自己的程序/命令/端口/代理/安装配置(见 §7 kind 语义)
 - **启动时检测应用**:未安装的应用不出现在界面(meta 的 `apps` 报告 installed 状态)
 
@@ -54,13 +54,16 @@ client/(Wails v3 资源处理器)
 | 路径 | 职责 |
 |---|---|
 | `cmd/narthex/main.go` | 入口:serve / setup / passwd / reset-auth / autostart 子命令与 flag;`serve` 的启动流程委托给 `internal/engine`,打印首次运行凭据、检测到的应用、局域网地址与网关端口;`cmdAutostart`;注入 `svc.Restart`(自启任务已装且已加载 → `autostart.Restart` 走 launchd kickstart,否则 `restart.Self` 原地重执行) |
-| `internal/engine/engine.go` | 共享 serve 启动流程:配置加载/首次运行/密钥生成、`store.LoadState`、`procman.Manager`、`api.Service`、`server.Server`、监听绑定(桌面客户端用临时回环端口)、网关 reconcile、供 CLI 打印的 `Info`、供进程内客户端使用的 `SessionToken`,以及 `ErrAlreadyRunning` 检测;导出 `DetectedApps`/`ResolveFromDir`/`DataDirFor` |
+| `internal/engine/engine.go` | 共享 serve 启动流程:配置加载/首次运行/密钥生成、`store.LoadState`、`procman.Manager`、`api.Service`、`server.Server`、监听绑定(桌面客户端按配置的 hostname/port 绑定)、网关 reconcile、供 CLI 打印的 `Info`、供进程内客户端使用的 `SessionToken`,以及 `ErrAlreadyRunning` 检测;导出 `DetectedApps`/`ResolveFromDir`/`DataDirFor` |
 | `internal/account/account.go` | CLI、API 与 engine 共用的用户名加解密与会话密钥轮转辅助 |
 | `internal/api/launch.go` | 一次性浏览器交接票据(`POST /api/launch`、公开 `GET /api/launch/claim`) |
 | `client/` | 独立 Go module(`narthex/client`):Wails v3 应用、资源处理器/代理、配置、加密会话存储、连接管理器 UI、平台本地引擎桩 |
 | `client/manager.go`/`api.go`/`proxy.go` | 配置选择、管理器 API、CSRF 令牌、反向代理与请求头/Cookie 改写、`/__client/` UI |
-| `client/local_desktop.go` | 在配置端口上以回环地址启动/停止 `internal/engine`,并注入自动会话 |
-| `client/frontend/dist/` | 连接管理器页面、注入面板的 badge、客户端 i18n 文案 |
+| `client/local_service.go` | 本地服务状态、搭建结果类型、局域网地址与端口辅助 |
+| `client/local_desktop.go` | 桌面端搭建/重配、启停/重启、launchd 自启与自动会话;按配置绑定 127.0.0.1 或 0.0.0.0 |
+| `client/serve_desktop.go` | launchd 使用的无界面 `serve` 模式:不启动 Wails UI,直接运行 `internal/engine` |
+| `client/local_mobile.go` | 登录型桩:移动端/Windows 不提供搭建、自启或本地引擎 |
+| `client/frontend/dist/` | 连接管理器:本地服务搭建/管理、远程服务端登录、注入面板的 badge、客户端 i18n 文案 |
 | `internal/api/service.go` | `Service` 结构(State + 互斥锁)、登录(用户名+密码)/会话/meta/settings/account 处理器、CardView 状态装配(经 Backend);检测接缝(`ComfyUIAppDir`/`ComfyUIDirs`/`OpencodeBin`/`MdbookBin`/`MdbookProjects`/`MdbookCreate`/`GitveloBin`/`VscodeBin`/`VscodiumBin`/`DeepseekBin`);`HandleMeta` 返回 `apps`(kind → installed/label/reason,`appInfoFor` + `appUnavailableReason` 给出不可添加原因码 `add.reason.*`)与 `lanUrls`(设置页展示的局域网访问地址);卡片「打开」URL 装配 `instanceURL`(代理开启时 mdBook 返回同源相对路径 `/mdbook/`,否则直连端口;其余优先 `Config.InternalAddress`,否则请求主机;opencode 的 URL 在代理开启时指向 `GatewayPort` 网关,GitVelo 在代理开启时指向 `GitveloGatewayPort` 网关(否则其直连端口),DeepSeek Harness 始终指向 `DeepseekGatewayPort` 网关(dsh 只绑定回环),VS Code 系经 `codeToken` 追加 `?tkn=` 令牌;`directURL`/`CardView.APIURL` 暴露 opencode 直连端点供远程 API 客户端使用);`OpencodeGatewayTarget`(opencode 网关上游)、`GitveloGatewayTarget`(gitvelo 网关上游,直连模式下返回空)、`DeepseekGatewayTarget`(dsh 上游 + 启动令牌)、`MdbookGatewayTarget`(同源代理上游)、`proxyCapable`(反向代理开关门禁)、`Lang`、`GatewayPort`/`GatewayHandler`、`GitveloGatewayPort`/`GitveloGatewayHandler`、`DeepseekGatewayPort`/`DeepseekGatewayHandler`、`reconcileGatewayLocked`(分 opencode/gitvelo/deepseek/custom 几半)/`ReconcileGateway`(整个 serve 生命周期内绑定网关监听;`Shutdown` 释放);`IsLoopback`(仅 serve 警告用);`Restart func()`/`RestartDelay`/`BootID` 字段,`HandleRestart`(先回 200 再延迟执行 `Restart`;未接线 501),`HandleSession`(返回 `bootId`、`pageBackground` 及解析后的 `pageBackgroundUrl`,使登录页与仪表盘共用同一背景) |
 | `internal/api/handlers.go` | 卡片 CRUD、start/stop、排序(`POST /api/cards/reorder` 按 `ids` 列表持久化卡片切片顺序;未知/重复 ID 忽略,未列出的卡片保持相对顺序并置于末尾);`appInstalled` 校验;`kindLabel` 默认名;`defaultIcon` 按 kind(palette/terminal/book-open/git-branch/code);`installDir` 按 kind 解析(mdBook 用卡片 `dir`);`HandlePatchCard` 对代理型 kind 应用 `{"proxy":bool}` 开关(`Card.DisableProxy`);运行中的 gitvelo 卡片切换该开关会返回 409(`err.gitveloProxyRunning`),因为启动参数随之改变;每次变更与 `/api/cards` 轮询都调用 `reconcileGatewayLocked`,网关监听在首次调用时绑定并在整个 serve 生命周期内保持(`/api/cards` 轮询同时刷新卡片状态,进程被外部杀死会显示为已停止) |
 | `internal/api/mdbook.go` | `HandleMdbookProjects`(GET:配置目录 + 识别到的书籍)与 `HandleMdbookCreate`(POST:在配置目录下执行 `mdbook init`,含名称/存在性校验) |
@@ -128,7 +131,7 @@ serve 启动时打印 `detected apps: ...`,只有检测到的应用才能在界�
 2. `go vet ./...` 无警告
 3. `go test ./...` 全过:auth(哈希/会话/限速)、secretbox(加密往返/错误密钥/篡改/随机 nonce)、i18n(三语 key 完整性)、procman(桌面应用生命周期/进程扫描兜底/健康检查/内存/`.app` 检测/opencode 启停与报错/mdbook 检测·项目扫描·init/gitvelo 检测与反代·直连启动参数/vscode·vscodium 检测与生命周期(含 `--server-data-dir` 与 Machine 设置补齐)/deepseek 检测、启动参数、令牌解析与生命周期)、store(默认值/规范化/`ExpandPath`/原子写往返/按 kind 去重)、gateway(opencode 注入·重定向,mdbook 代理的重定向/停用页/前缀剥离,gitvelo 代理/停用页/Cookie 剥离,deepseek 令牌注入/停用页/Cookie+Origin 剥离,server 生命周期)、autostart(plist 渲染/路径解析/install/uninstall/status/restart 经 fakes,不真调 launchctl;`BrewManaged` 检测用户 LaunchAgents 与根 LaunchDaemons 作用域的 brew plist)、restart(`Self` 经 `execve` 接缝断言解析后的路径与 argv/env 透传)、api(fake Backend 全接口集成:鉴权/CRUD/生命周期/限速/meta(含 apps 与不可添加原因码)/语言切换/会话 TTL/账号修改/kind 校验与去重/应用未安装拒绝/内部组网地址 URL 替换/mdbook 卡片与 projects 端点及反向代理开关/gitvelo 卡片(反代·直连 URL、运行中切换 409、网关端口设置、未安装原因)/vscode·vscodium 令牌展示/deepseek 卡片(网关 URL、网关端口设置、未安装原因)/会话 `bootId`/`POST /api/restart` 鉴权·501·调度调用/launch 票据创建·领取·一次性·过期保护)
 4. `make smoke` 输出 `SMOKE OK`(local 全流程(含首次运行无配置自动 setup) → **passwd 会话轮转**(旧 Cookie 401、新密码登录)→ **账号修改**(改用户名、旧会话 401、新用户名登录、旧用户名 401)→ **comfyui 卡片**(假 `Comfy Desktop.app` + `NARTHEX_COMFY_APP_DIR`,建卡/启动/URL 8000/停止/删除,重复 kind 409)→ **opencode 卡片**(假 `opencode` CLI + PATH 注入,建卡/启动/健康/停止/删除、密码生成并持久化、「打开」URL 指向网关(未认证 302、认证后代理 200)、直连 `apiUrl` 可访问、停止后网关仍保持监听:未认证 302 / 认证后 503 本地化停用页并含面板链接)→ **gitvelo 卡片**(假 `gitvelo` CLI,反代模式建卡/启动:`--no-auth` + 回环监听,网关 URL 未认证 302 / 认证 200,运行中切换代理 409,停止页 503;停止后切直连模式再启动:无 `--no-auth`、使用配置地址与卡片直连端口;停止/切回/删除)→ **deepseek 卡片**(假 `dsh` CLI 打印带令牌的 URL,建卡/启动/健康/停止/删除、回环 `--no-open` 参数、网关 URL 未认证 302 / 令牌交换后 200、`/api` 的 Origin 被剥离、停用页 503)→ **mdbook projects API + 卡片**(假 `mdbook` CLI + `mdbook.dirs`,列出/新建书籍,卡片启动/健康/停止/删除,同源 `/mdbook/` 代理:未认证 302、认证后 200)→ **vscode 卡片**(假 `code` CLI,建卡/启动/健康/停止/删除、令牌生成并持久化、`--server-data-dir` 目录已创建)→ **vscodium 卡片**(假 `codium` CLI,建卡/启动/健康/停止/删除、独立令牌生成并持久化、`--server-data-dir` 目录已创建、Machine 设置补齐且保留已有键)→ **autostart CLI**(status / 缺少操作 / 未知操作 / 缺少配置 错误路径,不实际 launchctl load)→ **restart 鉴权**(未认证 POST `/api/restart` 401,不触发重启))
-5. 客户端改动需执行 `cd client && go test ./...` 与 `make client`(Wails 构建);测试覆盖资源路由、请求头/Cookie 改写、CSRF、配置、进程内引擎,以及真实登录/启动/交接的端到端流程
+5. 客户端改动需执行 `cd client && go test ./...` 与 `make client`(Wails 构建);测试覆盖资源路由、请求头/Cookie 改写、CSRF、配置、本地搭建/重配(局域网、生成/保留密码、端口占用)、登录 API、进程内引擎,以及真实登录/启动/交接的端到端流程
 6. 前端改动需人工验证:登录页、卡片增删改、启动/停止、添加弹窗只列「已安装且未添加」的 kind、登录页与仪表盘共用同一背景(预设与上传图、已缓存)、opencode 网关免弹框打开、GitVelo 网关打开无需 GitVelo 登录(直连模式则需其自带登录)、opencode 卡片「API」行、≤768px 移动端布局
 
 ## 7. 约定(必须遵守)
@@ -137,8 +140,9 @@ serve 启动时打印 `detected apps: ...`,只有检测到的应用才能在界�
 - **客户端代理边界**:Wails webview 不得持有服务端会话 Cookie。`client/proxy.go` 剥离 `Cookie`/`Set-Cookie`,把 Cookie 存入 Go jar,改写 `Origin`/`Sec-Fetch-Site`/`Host`,并加密记录轮转后的 Cookie;客户端 POST 端点必须校验每次启动生成的 `X-Narthex-Client` 令牌。新增客户端路由时保持该边界
 - **客户端 i18n**:连接管理器使用 `client/i18n.go` 自带的三语目录;面板仍使用 `web/i18n.js`。新增管理器文案写入 `clientMessages`,不要污染服务端目录
 - **客户端打开链接**:「打开」必须走 `POST /api/launch` → claim URL,不能直接使用网关 URL(浏览器不共享客户端 jar);绝不要把面板密码或会话令牌放进 URL
-- **移动端**:iOS/Android 仅远程使用,不要加入进程管理;Windows 构建同样仅远程(服务端进程组依赖 Unix)
-- **内嵌服务**:客户端本地引擎设置 `DisableAutostart`(否则面板会为 GUI 可执行文件安装 CLI 自启任务),并让 `Restart` 保持 nil(返回 501);在未设计独立守护进程前,不要加入客户端自启逻辑
+- **移动端**:iOS/Android 仅**登录**,不得暴露本地服务搭建/进程管理;Windows 构建同样仅登录(服务端进程组依赖 Unix)
+- **桌面搭建**:`SetupLocal` 先写入服务端配置(端口、hostname、用户名、密码哈希、会话密钥)再启动 engine;密码留空表示保留已有哈希,仅在首次搭建时生成。局域网模式写 `0.0.0.0`,仅本机写 `127.0.0.1`。首次启动不得静默创建随机本地服务,应显示搭建流程
+- **客户端自启**:macOS 任务运行客户端二进制自身的无界面 `serve` 模式(`client/serve_desktop.go`),因此 launchd 可在无 GUI 时维持服务。嵌入服务设置 `AutostartDisabled`(面板开关会错误地安装 CLI 任务)且 `Restart` 为 nil;自启由管理器负责。Linux 暂未集成自启(按钮隐藏),使用 systemd 或保持客户端开启
 - **无注释噪音**:代码不加装饰性注释,只写解释「为什么」的注释
 - **状态文件格式**:`state.json` 的 `Card` 字段变更属破坏性变更——新字段必须带 `omitempty` 或有向后兼容的默认值处理(`store.LoadState` 内);不要重命名已有 JSON 字段
 - **API 变更**:所有 `/api/*`(除 login/session/logout)必须保持鉴权;新增端点注册在 `internal/server/server.go` 的 protected mux;前端与之同步
