@@ -34,6 +34,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/login", s.svc.HandleLogin)
 	mux.HandleFunc("POST /api/logout", s.svc.HandleLogout)
 	mux.HandleFunc("GET /api/session", s.svc.HandleSession)
+	// The launch claim is a browser hand-off from the native client: it
+	// consumes a one-time ticket, sets a session cookie and redirects, so it
+	// must be reachable before the visitor has a session.
+	mux.HandleFunc("GET /api/launch/claim", s.svc.HandleClaimLaunch)
 
 	protected := http.NewServeMux()
 	protected.HandleFunc("GET /api/cards", s.svc.HandleListCards)
@@ -54,6 +58,7 @@ func (s *Server) Handler() http.Handler {
 	protected.HandleFunc("POST /api/mdbook/projects", s.svc.HandleMdbookCreate)
 	protected.HandleFunc("POST /api/settings", s.svc.HandleSettings)
 	protected.HandleFunc("POST /api/account", s.svc.HandleAccount)
+	protected.HandleFunc("POST /api/launch", s.svc.HandleCreateLaunch)
 	protected.HandleFunc("POST /api/restart", s.svc.HandleRestart)
 	protected.HandleFunc("GET /api/autostart", s.svc.HandleAutostart)
 	protected.HandleFunc("POST /api/autostart", s.svc.HandleAutostart)

@@ -7,22 +7,21 @@ import (
 	"flag"
 	"fmt"
 	"net"
-	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
-	"time"
 
+	"narthex/internal/account"
 	"narthex/internal/api"
 	"narthex/internal/auth"
 	"narthex/internal/autostart"
+	"narthex/internal/engine"
 	"narthex/internal/i18n"
 	"narthex/internal/netutil"
-	"narthex/internal/procman"
 	"narthex/internal/restart"
 	"narthex/internal/secretbox"
-	"narthex/internal/server"
 	"narthex/internal/store"
 	"narthex/internal/termios"
 )
@@ -86,127 +85,8 @@ func cmdServe(args []string) error {
 	langFlag := fs.String("lang", "", "language: en | zh-CN | zh-TW")
 	fs.Parse(args)
 
-	cfg, err := store.LoadConfig(*configPath)
-	firstRun := errors.Is(err, os.ErrNotExist)
-	if err != nil && !firstRun {
-		return fmt.Errorf(i18n.T(i18n.EN, "err.loadConfig"), *configPath, err)
-	}
-	if firstRun {
-		cfg = store.DefaultConfig()
-	}
-	lang, err := resolveLang(*langFlag, cfg)
-	if err != nil {
-		return err
-	}
-	if *langFlag != "" {
-		cfg.Language = *langFlag
-	}
-	L := func(key string, args ...any) string {
-		msg := i18n.T(lang, key)
-		if len(args) > 0 {
-			return fmt.Sprintf(msg, args...)
-		}
-		return msg
-	}
-	if firstRun {
-		if err := firstRunSetup(*configPath, cfg, L); err != nil {
-			return err
-		}
-	}
-
-	changed := false
-	if cfg.SessionSecret == "" {
-		cfg.SessionSecret = store.RandomID(32)
-		changed = true
-	}
-	if cfg.Opencode.Password == "" {
-		// The opencode web server binds 0.0.0.0 (LAN access), so it must
-		// be behind basic auth; a random password is generated once and
-		// persisted. It is shown on the opencode card and printed here.
-		cfg.Opencode.Password = auth.GeneratePassword(16)
-		changed = true
-		fmt.Println(L("msg.opencodePassword", cfg.Opencode.Password))
-	}
-	if cfg.Vscode.ConnectionToken == "" {
-		// The VS Code web server binds 0.0.0.0 (LAN access), so
-		// it must be behind a connection token; a random token is generated
-		// once and persisted. It is shown on the VS Code card and printed
-		// here.
-		cfg.Vscode.ConnectionToken = auth.GeneratePassword(16)
-		changed = true
-		fmt.Println(L("msg.vscodeToken", cfg.Vscode.ConnectionToken))
-	}
-	if cfg.Vscodium.ConnectionToken == "" {
-		// The VSCodium web server binds 0.0.0.0 (LAN access), so it must
-		// be behind a connection token; a random token is generated once
-		// and persisted. It is shown on the VSCodium card and printed
-		// here.
-		cfg.Vscodium.ConnectionToken = auth.GeneratePassword(16)
-		changed = true
-		fmt.Println(L("msg.vscodiumToken", cfg.Vscodium.ConnectionToken))
-	}
-	if *portOverride > 0 {
-		cfg.Port = *portOverride
-	}
-	if *hostnameFlag != "" {
-		cfg.Hostname = *hostnameFlag
-	}
-	username, err := resolveUsername(cfg)
-	if err != nil {
-		return err
-	}
-	if cfg.UsernameEnc == "" {
-		// Migration for configs created before accounts existed.
-		cfg.UsernameEnc, err = secretbox.Encrypt(cfg.SessionSecret, username)
-		if err != nil {
-			return fmt.Errorf("%s", i18n.T(i18n.EN, "err.usernameInvalid"))
-		}
-		changed = true
-	}
-	if changed {
-		if err := store.SaveConfig(*configPath, cfg); err != nil {
-			return fmt.Errorf("%v: %w", L("err.saveConfig"), err)
-		}
-	}
-	if cfg.PasswordHash == "" {
-		return fmt.Errorf("%s", L("err.noPassword"))
-	}
-
-	dir := filepath.Dir(*configPath)
-	if err := store.EnsureDir(dir); err != nil {
-		return err
-	}
-
-	backend := procman.New(cfg.ComfyUI.Hostname, cfg.ComfyUI.PortRange, filepath.Join(dir, store.LogsDir))
-	backend.OpencodeHostname = cfg.Opencode.Hostname
-	backend.OpencodePortRange = cfg.Opencode.PortRange
-	backend.OpencodePassword = cfg.Opencode.Password
-	backend.MdbookHostname = cfg.Mdbook.Hostname
-	backend.MdbookPortRange = cfg.Mdbook.PortRange
-	backend.GitveloHostname = cfg.Gitvelo.Hostname
-	backend.GitveloPortRange = cfg.Gitvelo.PortRange
-	backend.VscodeHostname = cfg.Vscode.Hostname
-	backend.VscodePortRange = cfg.Vscode.PortRange
-	backend.VscodeConnectionToken = cfg.Vscode.ConnectionToken
-	backend.VscodiumHostname = cfg.Vscodium.Hostname
-	backend.VscodiumPortRange = cfg.Vscodium.PortRange
-	backend.VscodiumConnectionToken = cfg.Vscodium.ConnectionToken
-	backend.VscodeDataDir = dataDirFor(dir, cfg.Vscode.DataDir, "vscode-data")
-	backend.VscodiumDataDir = dataDirFor(dir, cfg.Vscodium.DataDir, "vscodium-data")
-	backend.VscodeMachineSettingsFile = resolveFromDir(dir, cfg.Vscode.MachineSettingsFile)
-	backend.VscodiumMachineSettingsFile = resolveFromDir(dir, cfg.Vscodium.MachineSettingsFile)
-	backend.DeepseekPortRange = cfg.Deepseek.PortRange
-	backend.CustomHostname = cfg.Custom.Hostname
-	backend.CustomPortRange = cfg.Custom.PortRange
-	backend.CustomPathDirs = cfg.Custom.PathDirs
-
-	state, err := store.LoadState(filepath.Join(dir, store.StateFile))
-	if err != nil {
-		return fmt.Errorf(L("err.loadState"), err)
-	}
-
-	svc := api.NewService(dir, cfg, state, backend, username)
-	svc.Restart = func() {
+	var restartFn func()
+	restartFn = func() {
 		spec := autostart.Spec{Kind: autostart.KindServe, ConfigPath: *configPath}
 		if st, err := autostart.Status(spec); err == nil && st.Installed && st.Loaded {
 			if err := autostart.Restart(spec); err == nil {
@@ -217,124 +97,81 @@ func cmdServe(args []string) error {
 			fmt.Fprintln(os.Stderr, "restart:", err)
 		}
 	}
-	srv := server.New(cfg, svc)
-	svc.GatewayHandler = srv.GatewayHandler
-	svc.GitveloGatewayHandler = srv.GitveloGatewayHandler
-	svc.DeepseekGatewayHandler = srv.DeepseekGatewayHandler
-	svc.CustomGatewayHandler = srv.CustomGatewayHandler
-
-	addr := net.JoinHostPort(cfg.Hostname, strconv.Itoa(cfg.Port))
-	if conn, err := net.DialTimeout("tcp", addr, 500*time.Millisecond); err == nil {
-		conn.Close()
-		if resp, err := http.Get("http://" + addr + "/api/session"); err == nil && resp.StatusCode == http.StatusOK {
-			resp.Body.Close()
-			fmt.Println(L("msg.alreadyRunning", displayAddr(cfg.Hostname, cfg.Port)))
+	e, err := engine.Start(engine.Options{
+		ConfigPath: *configPath,
+		Port:       *portOverride,
+		Hostname:   *hostnameFlag,
+		Lang:       *langFlag,
+		Restart:    restartFn,
+	})
+	if err != nil {
+		var running *engine.AlreadyRunningError
+		if errors.As(err, &running) {
+			lang, langErr := resolveLang(*langFlag, nil)
+			if langErr != nil {
+				lang = i18n.EN
+			}
+			addr := running.URL
+			if u, parseErr := url.Parse(running.URL); parseErr == nil && u.Host != "" {
+				addr = u.Host
+			}
+			fmt.Println(fmt.Sprintf(i18n.T(lang, "msg.alreadyRunning"), addr))
 			return nil
 		}
-		return fmt.Errorf(L("err.portBusy"), addr)
+		return err
+	}
+	defer e.Shutdown()
+
+	lang, err := resolveLang(*langFlag, e.Config)
+	if err != nil {
+		return err
+	}
+	L := func(key string, args ...any) string {
+		msg := i18n.T(lang, key)
+		if len(args) > 0 {
+			return fmt.Sprintf(msg, args...)
+		}
+		return msg
+	}
+	if e.Info.FirstRun {
+		fmt.Println(L("msg.firstRunSetup", *configPath))
+		fmt.Println(L("msg.passwordGenerated", e.Info.GeneratedPassword))
+		fmt.Println(L("msg.username", store.DefaultUsername))
+	}
+	if e.Info.GeneratedOpencodePassword != "" {
+		fmt.Println(L("msg.opencodePassword", e.Info.GeneratedOpencodePassword))
+	}
+	if e.Info.GeneratedVscodeToken != "" {
+		fmt.Println(L("msg.vscodeToken", e.Info.GeneratedVscodeToken))
+	}
+	if e.Info.GeneratedVscodiumToken != "" {
+		fmt.Println(L("msg.vscodiumToken", e.Info.GeneratedVscodiumToken))
 	}
 
-	labels := detectedApps(cfg)
+	labels := e.Info.DetectedApps
 	if len(labels) == 0 {
 		labels = []string{L("msg.appsNone")}
 	}
 	fmt.Println(L("msg.appsDetected", strings.Join(labels, ", ")))
-	fmt.Println(L("msg.listening", version, addr))
-	if !api.IsLoopback(cfg.Hostname) {
-		fmt.Println(L("warn.insecureHTTP", addr))
+	fmt.Println(L("msg.listening", version, e.Address))
+	if !api.IsLoopback(e.Config.Hostname) {
+		fmt.Println(L("warn.insecureHTTP", e.Address))
 		// 0.0.0.0 is a listen address, not a visitable one: print the real
 		// LAN addresses other devices (or a tunnel) should use.
 		for _, lan := range netutil.LANIPv4s() {
-			fmt.Println(L("msg.lanAccess", net.JoinHostPort(lan, strconv.Itoa(cfg.Port))))
+			fmt.Println(L("msg.lanAccess", net.JoinHostPort(lan, strconv.Itoa(e.Config.Port))))
 		}
 	}
-	// The gateway lives only while opencode runs; reconcile picks up an
-	// opencode process left running from a previous serve.
-	svc.ReconcileGateway()
-	if svc.GatewayPort > 0 {
-		fmt.Println(L("msg.opencodeGateway", displayAddr(cfg.Hostname, svc.GatewayPort)))
+	if e.Service.GatewayPort > 0 {
+		fmt.Println(L("msg.opencodeGateway", displayAddr(e.Config.Hostname, e.Service.GatewayPort)))
 	}
-	if svc.GitveloGatewayPort > 0 {
-		fmt.Println(L("msg.gitveloGateway", displayAddr(cfg.Hostname, svc.GitveloGatewayPort)))
+	if e.Service.GitveloGatewayPort > 0 {
+		fmt.Println(L("msg.gitveloGateway", displayAddr(e.Config.Hostname, e.Service.GitveloGatewayPort)))
 	}
-	if svc.DeepseekGatewayPort > 0 {
-		fmt.Println(L("msg.deepseekGateway", displayAddr(cfg.Hostname, svc.DeepseekGatewayPort)))
+	if e.Service.DeepseekGatewayPort > 0 {
+		fmt.Println(L("msg.deepseekGateway", displayAddr(e.Config.Hostname, e.Service.DeepseekGatewayPort)))
 	}
-	return http.ListenAndServe(addr, srv.Handler())
-}
-
-// detectedApps returns the labels of the installed apps narthex manages.
-// mdbook additionally requires at least one configured project directory.
-func detectedApps(cfg *store.Config) []string {
-	var labels []string
-	if procman.DetectComfyUIApp() != "" && len(procman.DetectComfyUIInstalls()) > 0 {
-		labels = append(labels, "ComfyUI")
-	}
-	if procman.DetectOpencode() != "" {
-		labels = append(labels, "OpenCode")
-	}
-	if procman.DetectMdbook() != "" && len(cfg.Mdbook.Dirs) > 0 {
-		labels = append(labels, "MdBook")
-	}
-	if procman.DetectGitvelo() != "" {
-		labels = append(labels, "GitVelo")
-	}
-	if procman.DetectVSCode() != "" {
-		labels = append(labels, "VS Code")
-	}
-	if procman.DetectVSCodium() != "" {
-		labels = append(labels, "VSCodium")
-	}
-	if procman.DetectDeepseek() != "" {
-		labels = append(labels, "DeepSeek Harness")
-	}
-	return labels
-}
-
-// firstRunSetup creates a fresh config with a random password when none
-// exists yet, so `narthex serve` works out of the box. The generated
-// password and username are printed for the user to log in.
-func firstRunSetup(configPath string, cfg *store.Config, L func(string, ...any) string) error {
-	generated := auth.GeneratePassword(16)
-	hash, err := auth.HashPassword(generated)
-	if err != nil {
-		return fmt.Errorf(L("err.hashPassword"), err)
-	}
-	cfg.PasswordHash = hash
-	cfg.SessionSecret = store.RandomID(32)
-	enc, err := secretbox.Encrypt(cfg.SessionSecret, store.DefaultUsername)
-	if err != nil {
-		return fmt.Errorf("%s", L("err.usernameInvalid"))
-	}
-	cfg.UsernameEnc = enc
-	dir := filepath.Dir(configPath)
-	if err := store.EnsureDir(dir); err != nil {
-		return err
-	}
-	if err := store.SaveConfig(configPath, cfg); err != nil {
-		return fmt.Errorf(L("err.saveConfig"), err)
-	}
-	fmt.Println(L("msg.firstRunSetup", configPath))
-	fmt.Println(L("msg.passwordGenerated", generated))
-	fmt.Println(L("msg.username", store.DefaultUsername))
-	return nil
-}
-
-// resolveFromDir resolves a configured path against dir: an empty path is
-// returned unchanged, a leading ~/ (or bare ~) is expanded to the user's
-// home, an absolute path is returned as-is, and a relative path is joined
-// with dir.
-func resolveFromDir(dir, path string) string {
-	return store.ExpandPath(dir, path)
-}
-
-// dataDirFor returns the server data directory for a code-family kind:
-// the configured path (resolved) when set, else <configDir>/<fallback>.
-func dataDirFor(configDir, configured, fallback string) string {
-	if configured == "" {
-		return filepath.Join(configDir, fallback)
-	}
-	return resolveFromDir(configDir, configured)
+	return e.Serve()
 }
 
 // displayAddr returns a browser-usable address for messages: wildcard
@@ -487,11 +324,11 @@ func cmdPasswd(args []string) error {
 		return fmt.Errorf(L("err.hashPassword"), err)
 	}
 	cfg.PasswordHash = hash
-	username, err := resolveUsername(cfg)
+	username, err := account.ResolveUsername(cfg)
 	if err != nil {
 		return err
 	}
-	if err := rotateSessionSecret(cfg, username); err != nil {
+	if err := account.RotateSecret(cfg, username); err != nil {
 		return fmt.Errorf(L("err.saveConfig"), err)
 	}
 
@@ -556,7 +393,7 @@ func cmdResetAuth(args []string) error {
 		return fmt.Errorf(L("err.hashPassword"), err)
 	}
 	cfg.PasswordHash = hash
-	if err := rotateSessionSecret(cfg, *username); err != nil {
+	if err := account.RotateSecret(cfg, *username); err != nil {
 		return fmt.Errorf(L("err.saveConfig"), err)
 	}
 	if err := store.SaveConfig(*configPath, cfg); err != nil {
@@ -643,31 +480,6 @@ func cmdSetup(args []string) error {
 	fmt.Println(L("msg.configWritten", *configPath))
 	fmt.Println(L("msg.username", *username))
 	fmt.Println(L("msg.startServer", *configPath))
-	return nil
-}
-
-// resolveUsername returns the decrypted login username, or the default
-// when none is stored yet.
-func resolveUsername(cfg *store.Config) (string, error) {
-	if cfg.UsernameEnc == "" {
-		return store.DefaultUsername, nil
-	}
-	name, err := secretbox.Decrypt(cfg.SessionSecret, cfg.UsernameEnc)
-	if err != nil {
-		return "", fmt.Errorf("%s", i18n.T(i18n.EN, "err.usernameDecrypt"))
-	}
-	return name, nil
-}
-
-// rotateSessionSecret rotates the session secret and re-encrypts the
-// stored username with the new key (the two are coupled).
-func rotateSessionSecret(cfg *store.Config, username string) error {
-	cfg.SessionSecret = store.RandomID(32)
-	enc, err := secretbox.Encrypt(cfg.SessionSecret, username)
-	if err != nil {
-		return err
-	}
-	cfg.UsernameEnc = enc
 	return nil
 }
 

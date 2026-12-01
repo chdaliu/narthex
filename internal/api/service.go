@@ -78,6 +78,10 @@ type Service struct {
 	BrewManaged func() bool
 	// Username is the decrypted login username (plaintext in memory only).
 	Username string
+	// AutostartDisabled hides/disables the launchd auto-start toggle. The
+	// client's embedded service sets it because the executable is the GUI
+	// app, not the `narthex serve` CLI.
+	AutostartDisabled bool
 	// Restart restarts the narthex process (re-exec or launchd kickstart).
 	// nil means the feature is unavailable and /api/restart answers 501.
 	// Wired up in cmd/narthex; overridable in tests.
@@ -130,6 +134,10 @@ type Service struct {
 	// deepseekLogOffsets records the log size before the current instance
 	// started so a restarted card never reuses the previous token.
 	deepseekLogOffsets map[string]int64
+	// launchTickets are short-lived, single-use hand-offs that let the
+	// desktop/mobile client open a running card in the system browser with
+	// an authenticated session (see HandleCreateLaunch).
+	launchTickets map[string]launchTicket
 	// CustomGatewayHandler builds the authenticated gateway handler for one
 	// custom card (dedicated listener). Injected in cmd/narthex; nil in
 	// tests disables custom gateway lifecycle.
@@ -203,6 +211,7 @@ func NewService(dir string, cfg *store.Config, state *store.State, backend procm
 		RunInstall:          procman.RunInstall,
 		deepseekTokens:      map[string]string{},
 		deepseekLogOffsets:  map[string]int64{},
+		launchTickets:       map[string]launchTicket{},
 	}
 }
 

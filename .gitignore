@@ -1,2 +1,9 @@
 #build/
 .DS_Store
+client/bin/
+client/build/ios/xcode/
+client/build/android/.gradle/
+client/.task/
+client/client
+client/build/android/app/build/
+client/build/android/app/.cxx/

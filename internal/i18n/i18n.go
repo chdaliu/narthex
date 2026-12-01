@@ -680,6 +680,26 @@ autostart 參數:
 		ZHCN: "narthex 正由 Homebrew services 管理;请先运行 `brew services stop narthex`,再安装内置自启",
 		ZHTW: "narthex 正由 Homebrew services 管理;請先執行 `brew services stop narthex`,再安裝內建自啟",
 	},
+	"err.autostartDisabled": {
+		EN:   "auto-start is managed by the desktop client, not from this dashboard",
+		ZHCN: "自启由桌面客户端管理,不能在此面板中设置",
+		ZHTW: "自啟由桌面用戶端管理,不能在此面板中設定",
+	},
+	"err.launchNotRunning": {
+		EN:   "the service is not running",
+		ZHCN: "服务未运行",
+		ZHTW: "服務未執行",
+	},
+	"err.launchUnavailable": {
+		EN:   "this service has no browser URL",
+		ZHCN: "此服务没有可打开的浏览器地址",
+		ZHTW: "此服務沒有可開啟的瀏覽器位址",
+	},
+	"err.launchExpired": {
+		EN:   "this launch link expired or was already used; open the service again from the client",
+		ZHCN: "此启动链接已过期或已被使用,请从客户端重新打开服务",
+		ZHTW: "此啟動連結已過期或已被使用,請從用戶端重新開啟服務",
+	},
 	"err.restartUnsupported": {
 		EN:   "restart is not available on this host",
 		ZHCN: "此主机不支持重启",

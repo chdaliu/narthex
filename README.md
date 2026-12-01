@@ -2,11 +2,12 @@
 
 [中文文档](docs/README.zh-CN.md) · [Agent Guide](docs/agents/)
 
-After entering a username and password, launch and stop your local apps (**ComfyUI servers**, **opencode web**, **mdBook docs**, **GitVelo web**, **VS Code/VSCodium web**, **DeepSeek Harness web**) from the web and jump straight to their web UIs. Each app type has at most one card, identified by its type: live status, memory usage, one-click start/stop, configurable icon and background. The UI is a minimalist glassmorphism design (translucent panels over a background image) and adapts to any screen size.
+After entering a username and password, launch and stop your local apps (**ComfyUI servers**, **opencode web**, **mdBook docs**, **GitVelo web**, **VS Code/VSCodium web**, **DeepSeek Harness web**) from the web and jump straight to their web UIs. The same dashboard is available as a **Wails v3 desktop/mobile client**: the desktop app can run the service locally, while phones and other computers connect to a Narthex server over the LAN. Each app type has at most one card, identified by its type: live status, memory usage, one-click start/stop, configurable icon and background. The UI is a minimalist glassmorphism design (translucent panels over a background image) and adapts to any screen size.
 
 ## Features
 
-- **Super lightweight**: single static binary with the frontend and assets embedded via `go:embed`; ~10 MB idle memory; zero dependencies except `golang.org/x/crypto`
+- **Super lightweight**: single static binary with the frontend and assets embedded via `go:embed`; ~10 MB idle memory; zero server dependencies except `golang.org/x/crypto` (the optional Wails client lives in a separate Go module)
+- **Native client (Wails v3)**: desktop (macOS/Linux/Windows) and mobile (iOS/Android); multiple server profiles; the dashboard runs inside the client while API calls are proxied to the selected server; desktop builds can also start an in-process Narthex service; card "Open" uses a one-time hand-off so the system browser receives a session without exposing credentials
 - **Card management**: editable icons (38 Lucide icons) and backgrounds (8 free photos); one card per built-in app type (`comfyui` / `opencode` / `mdbook` / `gitvelo` / `vscode` / `vscodium` / `deepseek`), plus any number of **custom** cards; no paths involved (except the mdBook card, which points at a book project directory, and custom cards, which carry their own program/command)
 - **Built-in presets**: built-in cards run through the same launch pipeline as custom cards, but their program/command/port/proxy configuration is a **read-only preset** (shown in the detail popup). The edit modal only shows what those cards allow — name, icon, background, the proxy/gateway settings those kinds already supported, and the update command; install actions are custom-only. The API rejects attempts to change locked launch fields
 - **One-click update**: every card can store an update command (default `brew upgrade `), shown in the detail popup and runnable with one click. Updating a running card asks for confirmation; output goes to `logs/<cardID>-update.log`
@@ -39,6 +40,7 @@ After entering a username and password, launch and stop your local apps (**Comfy
 - `vscodium` cards need the **VSCodium (`codium`) CLI** on PATH (overridable via `NARTHEX_VSCODIUM_BIN`)
 - `deepseek` cards need the **DeepSeek Harness `dsh` CLI** on PATH, or the **DeepSeek Harness** desktop app (`brew install --cask deepseek-harness`; the bundled CLI is detected automatically, bundle overridable via `NARTHEX_DEEPSEEK_APP_DIR`)
 - macOS or Linux (memory: `ps` on macOS, `/proc/<pid>/status` on Linux)
+- Optional native client: Wails v3 CLI (`go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0`), Go ≥ 1.26; iOS builds need Xcode, Android builds need a JDK + Android SDK/NDK, Linux builds need the GTK/WebKit development packages required by Wails
 
 ## Installation
 
@@ -107,6 +109,36 @@ At startup the detected apps are printed, e.g. `detected apps: ComfyUI, opencode
 Changing the password also **rotates `sessionSecret`**, so every logged-in session is invalidated immediately; restart `narthex serve` for it to take effect.
 
 The login username and password can also be changed on the dedicated top-bar "Account" page (current password required). Any account change rotates the session key and **re-encrypts** the stored username with the new key.
+
+## Desktop and mobile client (Wails v3)
+
+The native client lives in [`client/`](client/) as a **separate Go module** (so the server binary keeps its minimal dependency set). It reuses the exact dashboard UI from `web/`, serves it through the Wails asset server, and proxies `/api/*`, `/uploads/*` and same-origin app paths to the selected Narthex server. The session cookie is held by the client's Go cookie jar, never by the webview.
+
+- **Desktop** (macOS/Linux): can run the Narthex service **in-process** ("This device") or connect to a remote server. Windows builds are remote-only because the server manages processes with Unix process groups.
+- **Mobile** (iOS/Android): remote-only by design; the phone connects to a Narthex server running on a computer.
+- **Profiles**: add any number of servers, switch without restarting, use a self-signed HTTPS certificate if needed.
+- **Open with a real browser**: the client asks the server for a one-time `/api/launch` ticket and opens the claim URL in the system browser. The browser gets a short-lived session cookie and is redirected to the running app, so gateway-protected apps (opencode, GitVelo, DeepSeek Harness) open without a second login and the dashboard password is never placed in a URL.
+- **Sessions at rest**: cookies are stored per profile in `<config>/client-sessions.json`, encrypted with a random key in `<config>/client.key` (mode 0600).
+- **First run**: on desktop the local service starts automatically and the generated dashboard password is shown once in the client (and in a banner on the dashboard). If a `narthex serve` is already listening on 9090, the client connects to it and asks for its password instead of starting a second manager.
+- **Connection manager**: open it any time from the server button in the bottom-left corner (or from a fresh launch with no active profile).
+
+Build the client (requires the **Wails v3 CLI** and Go ≥ 1.26; install it with `go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0`):
+
+```bash
+make client          # -> client/bin/Narthex (host platform)
+make client-test     # client module tests (proxy, sessions, e2e hand-off)
+```
+
+Mobile builds use the Wails v3 task scaffolding:
+
+```bash
+cd client
+wails3 task ios:run       # iOS simulator (Xcode required)
+wails3 task ios:package   # simulator .app; see client/build/ios/Taskfile.yml for device builds
+wails3 task android:run   # Android (JDK + Android SDK/NDK required)
+```
+
+The client stores its profiles in `~/.config/narthex/client.json` (or `$XDG_CONFIG_HOME/narthex/client.json`); mobile builds use the app private storage instead. Remote servers must be reachable over the network; bind Narthex with `--hostname 0.0.0.0` (the default) and allow the dashboard port through the firewall.
 
 ## Auto-start
 
@@ -261,6 +293,8 @@ narthex serve --hostname 127.0.0.1              # for this run
 | GET | `/api/autostart` | Report the macOS launchd auto-start state for `narthex serve` (`{supported, installed, loaded, label, plistPath}`) |
 | POST | `/api/autostart` | Install (`{action:"install"}`) or uninstall (`{action:"uninstall"}`) the user-level serve job |
 | POST | `/api/restart` | Restart the narthex process (launchd `kickstart -k` when auto-start is installed, otherwise re-exec in place) so a freshly built binary takes effect; running cards stay up. Poll `GET /api/session` for a changed `bootId` to detect the new process |
+| POST | `/api/launch` | Mint a single-use browser hand-off for a running card (`{"cardId":"..."}`); used by the native client |
+| GET | `/api/launch/claim?ticket=...` | Unauthenticated ticket exchange: sets the session cookie and redirects to the card's app |
 | POST | `/api/uploads` | Upload a background image (multipart `file`, jpg/png/webp ≤15 MB) |
 | DELETE | `/api/uploads/{id}` | Delete an uploaded image |
 | GET | `/uploads/<file>` | Serve uploaded images (static) |
@@ -292,8 +326,10 @@ All endpoints except login/session/logout require the session cookie; `/uploads/
 ## Testing
 
 ```bash
-go test ./...            # unit tests
-make smoke               # end-to-end smoke test (uses fake .app bundles, never touches real apps)
+go test ./...            # server unit tests
+make smoke               # end-to-end server smoke test (fake .app bundles; never touches real apps)
+make client-test         # Wails client tests (proxy, sessions, launch hand-off, local engine)
+make client              # build the Wails client (requires the Wails v3 CLI)
 ```
 
 ## Asset sources
@@ -314,6 +350,9 @@ internal/gateway/  opencode + mdBook reverse proxies
 internal/procman/  Backend abstraction, local instance lifecycle (ComfyUI server, opencode/mdBook/VS Code/VSCodium/DeepSeek Harness web), install & .app detection
 internal/secretbox/  username encryption at rest (AES-256-GCM, key derived from sessionSecret)
 internal/server/   routing, auth middleware, static files
+internal/engine/   shared serve bootstrap (config, backend, gateways, listener) for CLI and desktop client
+internal/account/  username encryption + session-secret rotation helpers
+client/            Wails v3 desktop/mobile client (separate Go module; asset proxy, profiles, manager UI)
 internal/store/    config and state persistence
 internal/termios/  echo-off password input
 web/               embedded frontend (HTML/CSS/JS/i18n.js + icons/backgrounds)

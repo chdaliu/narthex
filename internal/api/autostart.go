@@ -40,6 +40,14 @@ func autostartResp(st autostart.InstallStatus, err error, brewManaged bool) auto
 // HandleAutostart reports (GET) or toggles (POST) the macOS launchd job
 // that auto-starts narthex serve at login (user-level LaunchAgent).
 func (s *Service) HandleAutostart(w http.ResponseWriter, r *http.Request) {
+	if s.AutostartDisabled {
+		if r.Method == http.MethodGet {
+			WriteJSON(w, http.StatusOK, autostartResponse{Supported: false})
+			return
+		}
+		s.writeError(w, http.StatusBadRequest, "err.autostartDisabled")
+		return
+	}
 	spec := autostart.Spec{
 		Kind:       autostart.KindServe,
 		ConfigPath: filepath.Join(s.Dir, store.ConfigFile),

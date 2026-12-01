@@ -3,6 +3,8 @@ package main
 import (
 	"path/filepath"
 	"testing"
+
+	"narthex/internal/engine"
 )
 
 func TestResolveFromDir(t *testing.T) {
@@ -16,19 +18,19 @@ func TestResolveFromDir(t *testing.T) {
 		{"/cfg", "~", home},
 	}
 	for _, c := range cases {
-		if got := resolveFromDir(c.dir, c.path); got != c.want {
-			t.Errorf("resolveFromDir(%q, %q) = %q, want %q", c.dir, c.path, got, c.want)
+		if got := engine.ResolveFromDir(c.dir, c.path); got != c.want {
+			t.Errorf("ResolveFromDir(%q, %q) = %q, want %q", c.dir, c.path, got, c.want)
 		}
 	}
 }
 
 func TestDataDirFor(t *testing.T) {
-	if got := dataDirFor("/cfg", "", "vscodium-data"); got != "/cfg/vscodium-data" {
+	if got := engine.DataDirFor("/cfg", "", "vscodium-data"); got != "/cfg/vscodium-data" {
 		t.Errorf("fallback = %q, want /cfg/vscodium-data", got)
 	}
 	home := t.TempDir()
 	t.Setenv("HOME", home)
-	if got := dataDirFor("/cfg", "~/.vscodium-server", "vscodium-data"); got != filepath.Join(home, ".vscodium-server") {
+	if got := engine.DataDirFor("/cfg", "~/.vscodium-server", "vscodium-data"); got != filepath.Join(home, ".vscodium-server") {
 		t.Errorf("configured = %q", got)
 	}
 }

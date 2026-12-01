@@ -1,10 +1,11 @@
 # Narthex — 轻量应用启动面板
 
-输入用户名与密码后,在 Web 端一键启动/停止本机的应用(**ComfyUI 服务器**、**opencode web**、**mdBook 文档**、**GitVelo Web**、**VS Code/VSCodium web**、**DeepSeek Harness web**)并直达其网页界面。每类应用最多一张卡片,以应用类型为唯一标识:可查看运行状态与内存占用,一键启动/停止;卡片图标与背景可编辑。界面为简约玻璃拟态设计(透明 + 背景图),适配各种设备屏幕。
+输入用户名与密码后,在 Web 端一键启动/停止本机的应用(**ComfyUI 服务器**、**opencode web**、**mdBook 文档**、**GitVelo Web**、**VS Code/VSCodium web**、**DeepSeek Harness web**)并直达其网页界面。同一套面板也以 **Wails v3 桌面/移动客户端**提供:桌面端可直接运行本地服务,手机与其它电脑通过局域网连接 Narthex 服务端。每类应用最多一张卡片,以应用类型为唯一标识:可查看运行状态与内存占用,一键启动/停止;卡片图标与背景可编辑。界面为简约玻璃拟态设计(透明 + 背景图),适配各种设备屏幕。
 
 ## 特性
 
-- **超级轻量**:单一静态二进制,前端与素材经 `go:embed` 内嵌,空闲内存 ~10 MB;除 `golang.org/x/crypto` 外零依赖
+- **超级轻量**:单一静态二进制,前端与素材经 `go:embed` 内嵌,空闲内存 ~10 MB;服务端除 `golang.org/x/crypto` 外零依赖(可选 Wails 客户端是独立 Go module)
+- **原生客户端(Wails v3)**:桌面(macOS/Linux/Windows)与移动端(iOS/Android);支持多个服务端配置;客户端内嵌同一套面板,API 经客户端代理到所选服务端;桌面端可启动进程内 Narthex 服务;卡片「打开」使用一次性交接,让系统浏览器获得会话而无需在 URL 中暴露凭据
 - **卡片管理**:图标(38 个 Lucide 图标)与背景(8 张免费图片)可编辑;每个内置应用类型(`comfyui` / `opencode` / `mdbook` / `gitvelo` / `vscode` / `vscodium` / `deepseek`)一张卡片,并支持任意数量的**自定义**卡片(仅 mdBook 卡片含项目目录,自定义卡片保存自己的程序与命令)
 - **内置预设**:内置卡片与自定义卡片走同一套启动管线,但程序/命令/端口/反代配置是**只读预设**(在详情弹窗中展示)。编辑弹窗只显示该类型允许修改的项——名称、图标、背景、该类型原本就支持的反代/网关设置以及更新命令;安装功能仅自定义卡可用。API 会拒绝修改被锁定的启动字段
 - **一键更新**:所有卡片都可保存更新命令(默认 `brew upgrade `),在详情弹窗中显示并可一键执行。运行中的卡片会先二次确认;输出写入 `logs/<卡片ID>-update.log`
@@ -37,6 +38,7 @@
 - `vscodium` 卡片需要已安装 **VSCodium(`codium`)CLI**(位于 PATH,可用 `NARTHEX_VSCODIUM_BIN` 覆盖)
 - `deepseek` 卡片需要已安装 **DeepSeek Harness 的 `dsh` CLI**(位于 PATH),或 **DeepSeek Harness 桌面应用**(`brew install --cask deepseek-harness`,自动使用应用内置 CLI;可用 `NARTHEX_DEEPSEEK_APP_DIR` 覆盖应用目录)
 - macOS 或 Linux(内存读取:macOS 用 `ps`,Linux 用 `/proc/<pid>/status`)
+- 可选原生客户端:Wails v3 CLI(`go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0`)、Go ≥ 1.26;iOS 构建需 Xcode,Android 构建需 JDK 与 Android SDK/NDK,Linux 构建需 Wails 要求的 GTK/WebKit 开发包
 
 ## 安装
 
@@ -105,6 +107,36 @@ make build            # 构建 build/narthex
 修改密码会同时**旋转 `sessionSecret`**,所有已登录会话即刻失效;需重启 `narthex serve` 生效。
 
 登录用户名与密码也可以在顶栏「账号」页面中修改(需输入当前密码),修改同样轮转会话密钥,且会用新密钥**重新加密**存储的用户名。
+
+## 桌面与移动客户端(Wails v3)
+
+原生客户端位于 [`client/`](client/),是**独立 Go module**,因此服务端二进制保持最小依赖。它复用 `web/` 中的同一套面板,经 Wails 资源服务器提供页面,并把 `/api/*`、`/uploads/*` 与同源应用路径代理到所选 Narthex 服务端;会话 Cookie 保存在客户端的 Go cookie jar 中,不进入 webview。
+
+- **桌面端**(macOS/Linux):可**进程内**运行 Narthex 服务(「本机」),也可连接远程服务端。Windows 构建仅作为远程客户端(服务端依赖 Unix 进程组管理)。
+- **移动端**(iOS/Android):按设计仅远程使用,手机连接到电脑上的 Narthex 服务端。
+- **多服务端**:可添加任意数量的服务端并即时切换;支持自签名 HTTPS 证书。
+- **用真实浏览器打开**:客户端向服务端申请一次性 `/api/launch` 票据,在系统浏览器打开领取 URL;浏览器获得短时会话 Cookie 后重定向到运行中的应用,因此 opencode、GitVelo、DeepSeek Harness 等网关应用无需二次登录,面板密码也不会出现在 URL 中。
+- **会话落盘加密**:每个配置的 Cookie 存于 `<配置目录>/client-sessions.json`,由 `<配置目录>/client.key`(0600)派生的密钥加密。
+- **首次运行**:桌面端自动启动本地服务,并在客户端(及面板顶部横幅)显示一次自动生成的面板密码。若 9090 端口已有 `narthex serve`,客户端直接连接它并要求输入其密码,不会启动第二个管理器。
+- **连接管理器**:随时点击左下角服务端按钮打开;没有活动配置的新启动也会进入该页面。
+
+构建客户端(需要 **Wails v3 CLI** 与 Go ≥ 1.26;可运行 `go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0`):
+
+```bash
+make client          # -> client/bin/Narthex(当前平台)
+make client-test     # 客户端 module 测试(代理、会话、端到端交接)
+```
+
+移动端使用 Wails v3 任务脚手架:
+
+```bash
+cd client
+wails3 task ios:run       # iOS 模拟器(需 Xcode)
+wails3 task ios:package   # 模拟器 .app;真机签名见 client/build/ios/Taskfile.yml
+wails3 task android:run   # Android(需 JDK 与 Android SDK/NDK)
+```
+
+客户端配置存放在 `~/.config/narthex/client.json`(或 `$XDG_CONFIG_HOME/narthex/client.json`);移动端使用应用私有存储。远程服务端需网络可达:以 `--hostname 0.0.0.0` 绑定(默认值),并在防火墙放行面板端口。
 
 ## 开机自启
 
@@ -259,6 +291,8 @@ narthex serve --hostname 127.0.0.1           # 临时
 | GET | `/api/autostart` | 查询 `narthex serve` 的 macOS launchd 自启状态(`{supported, installed, loaded, label, plistPath}`) |
 | POST | `/api/autostart` | 安装(`{action:"install"}`)或卸载(`{action:"uninstall"}`)用户级 serve 自启任务 |
 | POST | `/api/restart` | 重启 narthex 进程(已装自启时用 launchd `kickstart -k`,否则原地重执行),让新构建的二进制生效;正在运行的卡片不受影响。轮询 `GET /api/session` 的 `bootId` 变化即可确认新进程 |
+| POST | `/api/launch` | 为运行中的卡片生成一次性浏览器交接(`{"cardId":"..."}`),供原生客户端使用 |
+| GET | `/api/launch/claim?ticket=...` | 免鉴权的一次性票据兑换:写入会话 Cookie 并重定向到卡片应用 |
 | POST | `/api/uploads` | 上传背景图片(multipart `file`,jpg/png/webp ≤15MB) |
 | DELETE | `/api/uploads/{id}` | 删除导入图片 |
 | GET | `/uploads/<file>` | 访问导入图片(静态) |
@@ -290,8 +324,10 @@ narthex serve --hostname 127.0.0.1           # 临时
 ## 测试
 
 ```bash
-go test ./...            # 单元测试
-make smoke               # 端到端冒烟测试(使用假的 .app 假体,不触碰真实应用)
+go test ./...            # 服务端单元测试
+make smoke               # 服务端端到端冒烟测试(使用假的 .app 假体,不触碰真实应用)
+make client-test         # Wails 客户端测试(代理、会话、启动交接、本地引擎)
+make client              # 构建 Wails 客户端(需 Wails v3 CLI)
 ```
 
 ## 素材来源
@@ -311,6 +347,9 @@ internal/i18n/     CLI/API 消息目录(en / zh-CN / zh-TW)
 internal/procman/  Backend 抽象、本地实例生命周期(ComfyUI 服务器,opencode/mdBook/VS Code/VSCodium/DeepSeek Harness web)、.app 检测
 internal/secretbox/ 用户名静态加密(AES-256-GCM,密钥派生自 sessionSecret)
 internal/server/   路由、鉴权中间件、静态文件
+internal/engine/   共享 serve 启动流程(配置、后端、网关、监听),CLI 与桌面客户端共用
+internal/account/  用户名加密 + 会话密钥轮转辅助
+client/            Wails v3 桌面/移动客户端(独立 Go module;资源代理、配置、管理器 UI)
 internal/store/    配置与状态持久化
 internal/termios/  无回显密码读取
 web/               内嵌前端(HTML/CSS/JS/i18n.js + 图标/背景)
