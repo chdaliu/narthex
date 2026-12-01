@@ -1755,8 +1755,10 @@ func TestDeepseekCard(t *testing.T) {
 	if len(calls) != 1 || calls[0] != "deepseek|"+home+"|"+id {
 		t.Fatalf("deepseek start calls = %v", calls)
 	}
-	if m["url"] != "http://127.0.0.1:8000/" {
-		t.Fatalf("deepseek direct url = %v", m["url"])
+	dsHost := procman.DeepseekBindHost("0.0.0.0")
+	dsBase := "http://" + net.JoinHostPort(dsHost, "8000") + "/"
+	if m["url"] != dsBase {
+		t.Fatalf("deepseek direct url = %v, want %v", m["url"], dsBase)
 	}
 
 	// Once dsh prints its per-process token, the card URL carries it and the
@@ -1772,7 +1774,7 @@ func TestDeepseekCard(t *testing.T) {
 		t.Fatalf("list cards = %d", res.StatusCode)
 	}
 	card := m["cards"].([]any)[0].(map[string]any)
-	if card["url"] != "http://127.0.0.1:8000/?token=abc123" || card["password"] != "abc123" {
+	if card["url"] != dsBase+"?token=abc123" || card["password"] != "abc123" {
 		t.Fatalf("deepseek token card = %v", card)
 	}
 	doReq(t, "POST", env.base+"/api/cards/"+id+"/stop", cookie, nil)

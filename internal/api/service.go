@@ -346,7 +346,7 @@ func (s *Service) launchFor(c store.Card) *store.LaunchConfig {
 		l.Command = "serve-web --host {host} --port {port} --connection-token …"
 	case store.KindDeepseek:
 		l.Exec = "dsh"
-		l.Command = fmt.Sprintf("web --host %s --port {port} --no-open", s.Config.Deepseek.Hostname)
+		l.Command = fmt.Sprintf("web --host %s --port {port} --no-open", procman.DeepseekBindHost(s.Config.Deepseek.Hostname))
 	}
 	return l
 }
@@ -405,6 +405,9 @@ func (s *Service) instanceURL(reqHost string, card store.Card) string {
 		return u.String()
 	}
 	if kind == store.KindDeepseek {
+		// dsh cannot bind a wildcard; use the concrete interface it binds so
+		// the card URL is reachable from other devices.
+		base = fmt.Sprintf("http://%s:%d/", procman.DeepseekBindHost(s.Config.Deepseek.Hostname), port)
 		if token := s.deepseekTokenLocked(card); token != "" {
 			u, err := url.Parse(base)
 			if err != nil {

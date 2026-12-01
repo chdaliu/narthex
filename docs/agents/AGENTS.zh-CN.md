@@ -9,7 +9,7 @@ Narthex 是一个**超级轻量**的本地 Web 仪表盘:输入密码后,以「�
 - **极低资源占用**:单一 Go 静态二进制,前端与素材 `go:embed` 内嵌,空闲内存 ~10 MB
 - **最小依赖**:服务端仅链接 `golang.org/x/crypto`(argon2id);**新增服务端依赖必须在此文档说明理由**。可选的 Wails 客户端位于独立 module `client/`,不会被 `cmd/narthex` 导入
 - **原生客户端**:`client/` 用 Wails v3.1 构建桌面(macOS/Linux/Windows)与移动端(iOS/Android)版本,复用同一套 `web/*` 面板。面板由 Wails 资源处理器提供,`/api/*` 经 Go 代理转发到所选服务端,会话 Cookie 只存在 Go cookie jar 中;桌面端负责**搭建并托管**服务(进程内或 launchd 无界面 `serve`),也可登录其它服务端;移动端与 Windows 仅作**登录型**远程客户端
-- **按 kind 管理**:每个内置应用类型(`comfyui` / `opencode` / `mdbook` / `gitvelo` / `vscode` / `vscodium` / `deepseek`)至多一张卡片,`Kind` 为唯一标识。`custom` 自定义卡片以 `ID` 为唯一标识且可重复创建,保存自己的程序/命令/端口/代理/安装配置(见 §7 kind 语义)
+- **按 kind 管理**:每个内置应用类型(`comfyui` / `opencode` / `mdbook` / `gitvelo` / `vscode` / `vscodium` / `deepseek`)至多一张卡片,`Kind` 为唯一标识。`custom` 自定义卡片以 `ID` 为唯一标识且可重复创建,保存自己的程序/命令/端口/安装配置(见 §7 kind 语义)
 - **启动时检测应用**:未安装的应用不出现在界面(meta 的 `apps` 报告 installed 状态)
 
 ## 2. 架构与数据流
@@ -42,7 +42,7 @@ client/(Wails v3 资源处理器)
 - **状态刷新**:前端每 5 秒 `GET /api/cards`;服务端对每个卡片调 `Backend.Status(kind, pid, port)`(kill 0 + TCP 健康检查 + RSS)
 - **停止**:`Backend.Stop(pid)` → 进程组 SIGTERM,5 秒宽限后 SIGKILL
 - **会话失效/陈旧标签页**:API 响应带 `no-store`;前端在 focus/visibility/bfcache 时重新校验 `/api/session`,失效回登录页。应用由各自端口直接提供,停止后是浏览器自身的连接错误页
-- **应用直连 URL**:Narthex **不再反向代理**受管应用。`api.instanceURL` 返回应用自身 `http://<host>:<port>/`(`Config.InternalAddress` 优先,否则请求主机);mdBook/GitVelo/opencode 打开各自端口;DeepSeek Harness 默认绑定回环,卡片 URL 追加 dsh 每次启动的 `?token=`(从卡片日志偏移解析、内存缓存、卡片展示)
+- **应用直连 URL**:Narthex **不再反向代理**受管应用。`api.instanceURL` 返回应用自身 `http://<host>:<port>/`(`Config.InternalAddress` 优先,否则请求主机);mdBook/GitVelo/opencode 打开各自端口;DeepSeek Harness 默认 `deepseek.hostname=0.0.0.0`,因 dsh 拒绝通配会解析为具体局域网 IPv4;卡片 URL 追加 dsh 每次启动的 `?token=`(从卡片日志偏移解析、内存缓存、卡片展示)
 - **客户端打开交接**:原生客户端无法把 Go cookie jar 共享给系统浏览器,因此 `POST /api/launch` 为运行中的卡片生成一次性、2 分钟有效的票据;客户端用系统浏览器打开 `GET /api/launch/claim?ticket=...`,领取端点写入普通会话 Cookie 并重定向到卡片 URL。票据存于 `Service.launchTickets`(一次性,创建/领取时清理过期项),不落盘
 - **重启恢复**:state.json 持久化 pid/port,重启后按存活检测懒恢复;进程已死则显示「已停止」;桌面应用已在运行(单实例移交)时,`appProcessRunning`(pgrep)兜底识别
 - **改密码/改用户名**:`narthex passwd` 与 `narthex reset-auth` 重算 argon2id 哈希并**旋转 `sessionSecret`**(所有已签发会话失效),同时用新密钥**重新加密**存储的用户名(见 `secretbox`);serve 启动时读取配置,故 CLI 修改需重启 serve 生效;顶栏「账号」页面(`/api/account`)修改则直接更新内存与磁盘,立即生效
@@ -84,7 +84,7 @@ client/(Wails v3 资源处理器)
 | `internal/procman/mdbook.go` | mdBook 启动:`mdbook serve --port --hostname`,cwd=书籍项目目录;`DetectMdbook`(PATH 查找 `mdbook`,`NARTHEX_MDBOOK_BIN` 可覆盖);`DetectMdbookProjects`(对配置目录做一层扫描识别 `book.toml`);`CreateMdbookProject`/`ValidBookName`(`mdbook init --force --ignore none`,非交互) |
 | `internal/procman/gitvelo.go` | GitVelo 启动:`gitvelo serve --host <配置> --port <n>`(自带登录),cwd=用户主目录;`DetectGitvelo`(PATH/`NARTHEX_GITVELO_BIN`) |
 | `internal/procman/vscode.go` | VS Code/VSCodium web 启动:`<code|codium> serve-web --host --port --connection-token --server-data-dir --accept-server-license-terms`(经 `startCodeServe`),cwd=用户主目录,子进程 PATH 前置 no-open 目录;`seedMachineSettings` 把配置的 JSON 文件中缺失的键补齐到 `<server-data-dir>/data/Machine/settings.json`(已有键不覆盖);`DetectVSCode`(PATH 查找 `code`,`NARTHEX_VSCODE_BIN` 可覆盖)、`DetectVSCodium`(PATH 查找 `codium`,`NARTHEX_VSCODIUM_BIN` 可覆盖)——两个独立类型,各有独立服务端数据目录(`VscodeDataDir`/`VscodiumDataDir`)与 Machine 设置文件(`VscodeMachineSettingsFile`/`VscodiumMachineSettingsFile`) |
-| `internal/procman/deepseek.go` | DeepSeek Harness web 启动:`dsh --profile web --patch <配置>/logs/dsh-web.patch.yml --host 127.0.0.1 --port <n> --no-open`(cwd=用户主目录);生成的补丁禁用自适应 `directory-picker` 行并挂载 `dsh-host-directory-picker-browse` 及其客户端界面,使「添加工作区」使用应用内浏览器而不是宿主机屏幕上的系统原生选择器;`DetectDeepseek` 依次解析 `NARTHEX_DEEPSEEK_BIN`、PATH 上的 `dsh`、`DeepSeek Harness.app` 内置 CLI(`/Applications` 或 `~/Applications`;`NARTHEX_DEEPSEEK_APP_DIR` 为独占的应用包覆盖);`DeepseekToken` 从记录的日志偏移之后解析 `dsh web: ...?token=` |
+| `internal/procman/deepseek.go` | DeepSeek Harness web 启动:`dsh --profile web --patch <配置>/logs/dsh-web.patch.yml --host <DeepseekBindHost> --port <n> --no-open`(cwd=用户主目录);生成的补丁禁用自适应 `directory-picker` 行并挂载 `dsh-host-directory-picker-browse` 及其客户端界面,使「添加工作区」使用应用内浏览器而不是宿主机屏幕上的系统原生选择器;`DetectDeepseek` 依次解析 `NARTHEX_DEEPSEEK_BIN`、PATH 上的 `dsh`、`DeepSeek Harness.app` 内置 CLI(`/Applications` 或 `~/Applications`;`NARTHEX_DEEPSEEK_APP_DIR` 为独占的应用包覆盖);`DeepseekToken` 从记录的日志偏移之后解析 `dsh web: ...?token=` |
 | `internal/procman/probe.go` | TCP 健康检查、内存(macOS `ps` / Linux `/proc`) |
 | `internal/server/server.go` | 路由、鉴权中间件、`go:embed` 静态资源与上传缓存 |
 | `internal/secretbox/secretbox.go` | 用户名静态加密:AES-256-GCM,密钥由 `sessionSecret` 经 HMAC-SHA256 派生;`Encrypt`/`Decrypt`/`DeriveKey` |
@@ -156,9 +156,9 @@ serve 启动时打印 `detected apps: ...`,只有检测到的应用才能在界�
 - **GitVelo web 启动**:`procman.startGitvelo` 运行 `gitvelo serve --host <gitvelo.hostname> --port <n>` 并保留自带登录,卡片打开直连端口;不再有 `--no-auth` 模式
 - **VS Code web 启动**:经 `procman.startVSCode`(spawn `code serve-web --host <h> --port <n> --connection-token <t> --server-data-dir <d> --accept-server-license-terms --disable-telemetry`,cwd=用户主目录,Setpgid,子进程 PATH 前置 no-open 目录);`appInstalled` 要求 `DetectVSCode()` 非空;**必须带 `--connection-token`**——服务绑定 `0.0.0.0`,无令牌即局域网裸奔。令牌首次 serve 时生成并持久化到 `Config.Vscode.ConnectionToken`,经 `CardView.Password` 展示在卡片上(无用户名);卡片「打开」URL 经 `api.instanceURL`/`api.codeToken` 内嵌令牌(`?tkn=`),因为无令牌时服务端返回 403(浏览器首次加载时种下认证 Cookie)。`--server-data-dir` 来自 `Config.Vscode.DataDir`(默认 `<配置目录>/vscode-data`,会展开 `~/`)并固定服务端数据:浏览器*用户*设置存在浏览器(IndexedDB)且可能被淘汰(隐私窗口、Safari ITP),所以需要持久的设置应写入服务端 Machine 设置;设置 `Config.Vscode.MachineSettingsFile` 后,其键会在启动前补齐到 `<data-dir>/data/Machine/settings.json`(仅补缺失键,远程设置的改动优先)。把 `DataDir` 指向另一个服务端的目录(如 `~/.vscodium-server`)可与手动启动的实例共用服务端状态。监听地址与端口范围来自 `Config.Vscode`(`0.0.0.0`/`[4700, 4899]` 默认)
 - **VSCodium web 启动**:经 `procman.startVSCodium`(spawn `codium serve-web --host <h> --port <n> --connection-token <t> --server-data-dir <d> --accept-server-license-terms --disable-telemetry`,cwd=用户主目录,Setpgid,子进程 PATH 前置 no-open 目录);`appInstalled` 要求 `DetectVSCodium()` 非空;令牌首次 serve 时生成并持久化到 `Config.Vscodium.ConnectionToken`,经 `CardView.Password` 展示在卡片上(无用户名),「打开」URL 同样携带令牌。它与 VS Code 是完全独立的类型(独立配置/令牌/端口分配/`--server-data-dir` 取自 `Config.Vscodium.DataDir`/`Config.Vscodium.MachineSettingsFile`),可同时运行。监听地址与端口范围来自 `Config.Vscodium`(`0.0.0.0`/`[4700, 4899]` 默认,启动时自动挑空闲端口)
-- **DeepSeek Harness web 启动**:`procman.prepareDeepseek` 绑定 `Config.Deepseek.Hostname`(默认回环;dsh 拒绝通配,远程访问需配置具体局域网 IP);卡片 URL 携带日志中解析的每次启动令牌(`?token=`,缓存不落盘),并在卡片展示;令牌每次启动变化
+- **DeepSeek Harness web 启动**:`procman.prepareDeepseek` 绑定 `DeepseekBindHost(Config.Deepseek.Hostname)`(默认 `0.0.0.0`,因 dsh 拒绝通配会解析为具体局域网 IPv4);卡片 URL 携带日志中解析的每次启动令牌(`?token=`,缓存不落盘),并在卡片展示;令牌每次启动变化
 - **自定义卡片**:`ExecMode` 为 `args`/`shell`;`{port}`/`{host}` 与 `PORT`/`NARTHEX_HOST`;`PortMode` 为 `auto`/`fixed`/`none`;卡片打开应用直连 URL(none 无 URL);安装命令串行执行;更新命令;拒绝不安全跨源写请求。
-- **端口约定**:comfyui [4100,4299]、opencode [4300,4499]、mdbook [4500,4699]、gitvelo [5400,5599]、vscode [4700,4899]、vscodium [4700,4899]、deepseek [4900,5099]、custom [5600,5799];禁止写死,健康检查拨测 `127.0.0.1`
+- **端口约定**:comfyui [4100,4299]、opencode [4300,4499]、mdbook [4500,4699]、gitvelo [5400,5599]、vscode [4700,4899]、vscodium [4700,4899]、deepseek [4900,5099]、custom [5600,5799];禁止写死;健康检查对通配绑定拨测回环,对具体/局域网绑定拨测该地址
 
 ## 8. 常见扩展点
 
@@ -173,6 +173,7 @@ serve 启动时打印 `detected apps: ...`,只有检测到的应用才能在界�
 - 内存值取进程 RSS,不含子进程总和
 - 会话为无状态签名 Cookie,注销后 30 天(默认,`sessionTTLHours` 可调)内签名仍有效(属可接受的权衡;如需立即失效可旋转 `sessionSecret`)
 - 改密码后需重启 `narthex serve` 才生效(sessionSecret/passwordHash 启动时读入内存);页面内改账号(`/api/account`)即时生效无需重启
-- ComfyUI 服务器由 Narthex 直接以 `python main.py` 启动,与 ComfyUI Desktop 窗口相互独立;若用户同时运行桌面应用,其内嵌服务器端口(8000–9000 区间)不受 Narthex 管理- 受管应用均直接打开自身端口,其它设备必须能访问这些端口;DeepSeek Harness 默认绑定回环,远程访问需把 `deepseek.hostname` 设为可达的局域网 IP
+- ComfyUI 服务器由 Narthex 直接以 `python main.py` 启动,与 ComfyUI Desktop 窗口相互独立;若用户同时运行桌面应用,其内嵌服务器端口(8000–9000 区间)不受 Narthex 管理
+- 受管应用均直接打开自身端口,其它设备必须能访问这些端口;DeepSeek Harness 默认通配地址会解析为具体局域网 IP(无则回环);自动选择不合适时请显式设置 `deepseek.hostname`
 - 移动端仅登录,不能托管本机应用;系统浏览器与客户端是不同进程,因此「打开」使用一次性交接而不是共享 Cookie
 - 桌面端登录自启目前仅 macOS 支持;Linux 需使用 systemd 或保持客户端开启。未开启自启时,客户端退出会同时停止窗口内服务

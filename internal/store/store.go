@@ -164,10 +164,9 @@ type VscodiumConfig struct {
 
 // DeepseekConfig controls how the DeepSeek Harness web UI is spawned.
 type DeepseekConfig struct {
-	// Hostname is the concrete interface dsh binds. dsh rejects wildcards,
-	// so the default is loopback; set a LAN IP to make the direct card URL
-	// reachable from other devices. The card URL carries the per-process
-	// launch token.
+	// Hostname is the interface dsh binds. dsh rejects wildcards, so a
+	// wildcard default is resolved to a concrete LAN IPv4 at launch; set a
+	// specific IP to override. The card URL carries the per-process token.
 	Hostname string `json:"hostname"`
 	// PortRange is the range a free port is picked from for the dsh web
 	// server.
@@ -263,7 +262,7 @@ func DefaultConfig() *Config {
 			PortRange: [2]int{4700, 4899},
 		},
 		Deepseek: DeepseekConfig{
-			Hostname:  "127.0.0.1",
+			Hostname:  "0.0.0.0",
 			PortRange: [2]int{4900, 5099},
 		},
 		Custom: CustomConfig{

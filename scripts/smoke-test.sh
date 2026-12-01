@@ -165,16 +165,18 @@ if [ -n "$DSH_ARGS_FILE" ]; then
   printf '%s\n' "$@" > "$DSH_ARGS_FILE"
 fi
 port=4900
+host=127.0.0.1
 prev=
 for a in "$@"; do
   if [ "$prev" = "--port" ]; then port=$a; fi
+  if [ "$prev" = "--host" ]; then host=$a; fi
   prev=$a
 done
 TOKEN=0123456789abcdefghijklmnopqrstuvwxyzABCDEFG
-echo "dsh web: http://127.0.0.1:$port/?token=$TOKEN"
-exec python3 - "$port" "$TOKEN" <<'PY'
+echo "dsh web: http://$host:$port/?token=$TOKEN"
+exec python3 - "$port" "$TOKEN" "$host" <<'PY'
 import http.server, sys, urllib.parse
-port, token = int(sys.argv[1]), sys.argv[2]
+port, token, host = int(sys.argv[1]), sys.argv[2], sys.argv[3]
 class H(http.server.BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
@@ -204,7 +206,7 @@ class H(http.server.BaseHTTPRequestHandler):
         else:
             self.send_response(404)
             self.end_headers()
-http.server.HTTPServer(("127.0.0.1", port), H).serve_forever()
+http.server.HTTPServer((host, port), H).serve_forever()
 PY
 SHIM
 chmod +x "$TMP/bin/dsh"
@@ -476,11 +478,19 @@ for _ in $(seq 1 20); do [ -s "$TMP/dsh-args.txt" ] && break; sleep 0.25; done
 DSH_ARGS=$(tr '\n' ' ' < "$TMP/dsh-args.txt")
 echo "$DSH_ARGS" | grep -q -- "--profile web" || fail "deepseek should boot the web profile: $DSH_ARGS"
 echo "$DSH_ARGS" | grep -q -- "--patch " || fail "deepseek args missing the browse-picker patch: $DSH_ARGS"
-echo "$DSH_ARGS" | grep -q -- "--host 127.0.0.1" || fail "deepseek should bind loopback: $DSH_ARGS"
+DSH_HOST=$(echo "$DSH_ARGS" | sed -n 's/.*--host \([^ ]*\).*/\1/p')
+[ -n "$DSH_HOST" ] && [ "$DSH_HOST" != "0.0.0.0" ] || fail "deepseek should bind a concrete host: $DSH_ARGS"
 echo "$DSH_ARGS" | grep -q -- "--no-open" || fail "deepseek args missing --no-open: $DSH_ARGS"
 grep -q "dsh-host-directory-picker-browse" "$TMP/logs/dsh-web.patch.yml" || fail "browse-picker patch missing"
-DS_URL=$(echo "$STATUS" | python3 -c "import sys,json;c=[x for x in json.load(sys.stdin)['cards'] if x['id']=='$ID'][0];print(c['url'])" )
-DS_TOKEN=$(echo "$STATUS" | python3 -c "import sys,json;c=[x for x in json.load(sys.stdin)['cards'] if x['id']=='$ID'][0];print(c['password'])" )
+DS_URL=""
+DS_TOKEN=""
+for _ in $(seq 1 20); do
+  DS_URL=$(echo "$STATUS" | python3 -c "import sys,json;c=[x for x in json.load(sys.stdin)['cards'] if x['id']=='$ID'][0];print(c.get('url',''))")
+  DS_TOKEN=$(echo "$STATUS" | python3 -c "import sys,json;c=[x for x in json.load(sys.stdin)['cards'] if x['id']=='$ID'][0];print(c.get('password',''))")
+  [ -n "$DS_URL" ] && [ -n "$DS_TOKEN" ] && break
+  sleep 0.25
+  STATUS=$(curl -fsS -b "$COOKIE" "http://127.0.0.1:$PORT/api/cards")
+done
 echo "$DS_URL" | python3 -c "import sys,re;assert re.search(r'\?token=[A-Za-z0-9]+$', sys.stdin.read().strip()), '$DS_URL'"
 [ -n "$DS_TOKEN" ] || fail "deepseek card should expose the per-process token"
 echo "$DS_URL" | grep -q "token=$DS_TOKEN" || fail "deepseek URL missing token: $DS_URL"

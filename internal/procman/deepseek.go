@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"strconv"
+
+	"narthex/internal/netutil"
 )
 
 // deepseekProfilePatch pins the in-app directory browser for the web
@@ -47,10 +49,7 @@ func prepareDeepseek(m *Manager, spec StartSpec) (PreparedLaunch, error) {
 	if err != nil {
 		return PreparedLaunch{}, err
 	}
-	host := m.DeepseekHostname
-	if host == "" {
-		host = "127.0.0.1"
-	}
+	host := DeepseekBindHost(m.DeepseekHostname)
 	return PreparedLaunch{Path: bin, Args: deepseekArgs(port, patchPath, host), Dir: spec.Dir, Port: port}, nil
 }
 
@@ -69,6 +68,20 @@ func writeDeepseekPatch(dir string) (string, error) {
 		return "", fmt.Errorf("write dsh patch: %w", err)
 	}
 	return path, nil
+}
+
+// DeepseekBindHost resolves the concrete interface for dsh. dsh rejects
+// wildcards, so a wildcard (or empty) setting uses the first non-loopback
+// IPv4 address to provide external access; when no LAN address exists it
+// falls back to loopback.
+func DeepseekBindHost(configured string) string {
+	if configured == "" || configured == "0.0.0.0" || configured == "::" {
+		if ips := netutil.LANIPv4s(); len(ips) > 0 {
+			return ips[0]
+		}
+		return "127.0.0.1"
+	}
+	return configured
 }
 
 // deepseekArgs returns the arguments that start the DeepSeek Harness web

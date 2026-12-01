@@ -20,7 +20,7 @@ func TestDefaultConfig(t *testing.T) {
 	if c.SessionTTLHours != 720 {
 		t.Fatalf("default session TTL = %d, want 720", c.SessionTTLHours)
 	}
-	if c.Deepseek.Hostname != "127.0.0.1" || c.Deepseek.PortRange != [2]int{4900, 5099} {
+	if c.Deepseek.Hostname != "0.0.0.0" || c.Deepseek.PortRange != [2]int{4900, 5099} {
 		t.Fatalf("default deepseek config = %+v", c.Deepseek)
 	}
 }
@@ -82,7 +82,7 @@ func TestLoadConfigNormalizesEmpty(t *testing.T) {
 	if c.SessionTTLHours != 720 {
 		t.Fatalf("empty session TTL should normalize to 720: %d", c.SessionTTLHours)
 	}
-	if c.Deepseek.Hostname != "127.0.0.1" || c.Deepseek.PortRange != [2]int{4900, 5099} {
+	if c.Deepseek.Hostname != "0.0.0.0" || c.Deepseek.PortRange != [2]int{4900, 5099} {
 		t.Fatalf("empty deepseek config should be normalized: %+v", c.Deepseek)
 	}
 }

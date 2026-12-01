@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"syscall"
 	"time"
+
+	"narthex/internal/store"
 )
 
 // Manager starts and stops managed instances locally.
@@ -144,17 +146,45 @@ func (m *Manager) Stop(pid int) error {
 func (m *Manager) Status(kind string, pid, port int) Status {
 	st := Status{Alive: Alive(pid)}
 	if st.Alive {
-		// Health checks always dial the loopback address: spawned
-		// servers bind 0.0.0.0 but are reached via 127.0.0.1. A card with
-		// no port (custom PortMode=none) is healthy as long as it lives.
+		// A wildcard bind is reached through loopback; a concrete listen
+		// address must be dialed directly. DeepSeek Harness needs the
+		// concrete interface dsh actually bound. A card with no port
+		// (custom PortMode=none) is healthy as long as it lives.
 		if port > 0 {
-			st.Healthy = Healthy("127.0.0.1", port)
+			st.Healthy = Healthy(m.healthHost(kind), port)
 		} else {
 			st.Healthy = true
 		}
 		st.MemoryKB, _ = MemoryKB(pid)
 	}
 	return st
+}
+
+func (m *Manager) healthHost(kind string) string {
+	if kind == store.KindDeepseek {
+		return DeepseekBindHost(m.DeepseekHostname)
+	}
+	host := ""
+	switch kind {
+	case store.KindComfyUI:
+		host = m.Hostname
+	case store.KindOpencode:
+		host = m.OpencodeHostname
+	case store.KindMdbook:
+		host = m.MdbookHostname
+	case store.KindGitvelo:
+		host = m.GitveloHostname
+	case store.KindVSCode:
+		host = m.VscodeHostname
+	case store.KindVSCodium:
+		host = m.VscodiumHostname
+	case store.KindCustom:
+		host = m.CustomHostname
+	}
+	if host == "" || host == "0.0.0.0" || host == "::" || host == "localhost" {
+		return "127.0.0.1"
+	}
+	return host
 }
 
 // Stop terminates the process group: SIGTERM, then SIGKILL after a grace
