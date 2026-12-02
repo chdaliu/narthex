@@ -215,7 +215,7 @@ The **Settings** modal in the dashboard also has a "Start at login" switch for t
 - `sessionTTLHours`: session validity in hours (default 720 = 30 days)
 - `pageBackground`: page background (a preset id like `bg-05` or an uploaded image id)
 - `slogan`: top bar slogan; unset shows the localized default (en/zh-CN/zh-TW), `""` hides it, custom text up to 80 characters (editable in the Settings modal)
-- `internalAddress`: the internal network address (host IP or hostname, may include a port); when set, card "Open" URLs use it instead of the address you reached Narthex from, so other devices can reach the services over the internal network; leave empty to keep the current access address (editable in the Settings modal)
+- `internalAddress`: the internal network address (host IP or hostname); when set, card "Open" URLs use its host instead of the address you reached Narthex from, so other devices can reach the services over the internal network — links always use each app's own port, so a port typed here is ignored. When it is an IP assigned to one of this machine's interfaces (e.g. a Tailscale `100.x` address), DeepSeek Harness binds it too, since dsh rejects wildcards (restart that card to apply); leave empty to keep the current access address (editable in the Settings modal)
 - `comfyui.hostname`: ComfyUI server listen address, `0.0.0.0` by default (LAN access; set `127.0.0.1` for local-only)
 - `comfyui.portRange`: the range ComfyUI server ports are picked from, default [4100, 4299]
 - `opencode.hostname`: opencode web listen address, `0.0.0.0` by default (LAN access; set `127.0.0.1` for local-only)
@@ -247,7 +247,7 @@ Narthex listens on **`0.0.0.0`** by default, so the dashboard is reachable from 
 - From the LAN/internet: `http://<machine IP>:9090` (e.g. `http://192.168.1.100:9090`)
 - `narthex serve` prints the detected LAN address(es) at startup, and **Settings → LAN access** lists them — use one of those from another device or in a reverse proxy/tunnel (the `0.0.0.0` listen address is not visitable)
 
-Managed apps are **not proxied by Narthex**: every card opens the app on its own port, and all managed servers default to `0.0.0.0` (DeepSeek Harness resolves that wildcard to a concrete LAN IP) so other devices can reach them. To reach those apps from other devices, forward their ports (or set an **internal network address** that reaches them) and allow them in the firewall. Only the dashboard itself needs to be exposed for remote management; app UIs are separate ports.
+Managed apps are **not proxied by Narthex**: every card opens the app on its own port, and all managed servers default to `0.0.0.0` (DeepSeek Harness resolves that wildcard to a concrete address — the configured **internal network address** when it is an IP on a local interface, else the LAN IP) so other devices can reach them. To reach those apps from other devices, forward their ports (or set an **internal network address** that reaches them) and allow them in the firewall. Only the dashboard itself needs to be exposed for remote management; app UIs are separate ports.
 
 **For local-only use, tighten it up**:
 

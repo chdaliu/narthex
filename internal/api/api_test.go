@@ -50,6 +50,8 @@ type fakeBackend struct {
 	mem     int64
 	// urlPort is the port reported for running instances.
 	urlPort int
+	// internalAddr records the internal network address pushed by Settings.
+	internalAddr string
 }
 
 func (f *fakeBackend) Start(spec procman.StartSpec) (int, int, error) {
@@ -79,6 +81,20 @@ func (f *fakeBackend) Status(kind string, pid, port int) procman.Status {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return procman.Status{Alive: f.alive, Healthy: f.healthy, MemoryKB: f.mem}
+}
+
+// SetInternalAddress implements procman.InternalAddresser: Settings pushes
+// the address so the next DeepSeek Harness start binds it.
+func (f *fakeBackend) SetInternalAddress(addr string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.internalAddr = addr
+}
+
+func (f *fakeBackend) internalAddress() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.internalAddr
 }
 
 func (f *fakeBackend) startCalls() []string {
@@ -1227,19 +1243,44 @@ func TestInternalAddress(t *testing.T) {
 	if m["internalAddress"] != "10.0.0.5" {
 		t.Fatalf("meta internalAddress = %v", m["internalAddress"])
 	}
+	// The backend receives the new address so the next dsh start binds it.
+	if got := env.backend.internalAddress(); got != "10.0.0.5" {
+		t.Fatalf("backend internal address = %q, want 10.0.0.5", got)
+	}
 	url = getCards("192.168.1.5:9090")["cards"].([]any)[0].(map[string]any)["url"]
 	if url != "http://10.0.0.5:8000/" {
 		t.Fatalf("url with internal address = %v", url)
 	}
 
-	// An address that carries its own port is used verbatim.
+	// A port in the internal address is ignored: the link keeps the app's own
+	// port, because Narthex does not proxy app traffic.
 	res, _ = doReq(t, "POST", env.base+"/api/settings", cookie, map[string]any{"internalAddress": "10.0.0.5:8080"})
 	if res.StatusCode != http.StatusOK {
 		t.Fatalf("set internal address with port = %d", res.StatusCode)
 	}
 	url = getCards("192.168.1.5:9090")["cards"].([]any)[0].(map[string]any)["url"]
-	if url != "http://10.0.0.5:8080/" {
+	if url != "http://10.0.0.5:8000/" {
 		t.Fatalf("url with internal address port = %v", url)
+	}
+
+	// A scheme, path and IPv6 host normalize into a usable bracketed link.
+	res, _ = doReq(t, "POST", env.base+"/api/settings", cookie, map[string]any{"internalAddress": "https://[fd7a::1]:9090/panel"})
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("set IPv6 internal address = %d", res.StatusCode)
+	}
+	url = getCards("192.168.1.5:9090")["cards"].([]any)[0].(map[string]any)["url"]
+	if url != "http://[fd7a::1]:8000/" {
+		t.Fatalf("url with IPv6 internal address = %v", url)
+	}
+
+	// A hostname is kept as-is.
+	res, _ = doReq(t, "POST", env.base+"/api/settings", cookie, map[string]any{"internalAddress": "dsh.example.com:8443"})
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("set hostname internal address = %d", res.StatusCode)
+	}
+	url = getCards("192.168.1.5:9090")["cards"].([]any)[0].(map[string]any)["url"]
+	if url != "http://dsh.example.com:8000/" {
+		t.Fatalf("url with hostname internal address = %v", url)
 	}
 
 	// Clearing the address falls back to the visitor's host.
@@ -1755,7 +1796,7 @@ func TestDeepseekCard(t *testing.T) {
 	if len(calls) != 1 || calls[0] != "deepseek|"+home+"|"+id {
 		t.Fatalf("deepseek start calls = %v", calls)
 	}
-	dsHost := procman.DeepseekBindHost("0.0.0.0")
+	dsHost := procman.DeepseekBindHost("0.0.0.0", "")
 	dsBase := "http://" + net.JoinHostPort(dsHost, "8000") + "/"
 	if m["url"] != dsBase {
 		t.Fatalf("deepseek direct url = %v, want %v", m["url"], dsBase)
@@ -1780,6 +1821,26 @@ func TestDeepseekCard(t *testing.T) {
 	doReq(t, "POST", env.base+"/api/cards/"+id+"/stop", cookie, nil)
 	if res, _ := doReq(t, "DELETE", env.base+"/api/cards/"+id, cookie, nil); res.StatusCode != http.StatusOK {
 		t.Fatalf("delete deepseek = %d", res.StatusCode)
+	}
+}
+
+func TestDeepseekCardBindsInternalAddress(t *testing.T) {
+	env := newTestEnvFull(t, func(c *store.Config) {
+		c.InternalAddress = "127.0.0.1:9090"
+	}, deepseekInstalled)
+	cookie := loginCookie(t, env.base, testPassword)
+
+	_, m := doReq(t, "POST", env.base+"/api/cards", cookie, map[string]string{"kind": "deepseek"})
+	id := cardID(t, m)
+	res, m := doReq(t, "POST", env.base+"/api/cards/"+id+"/start", cookie, nil)
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("start deepseek = %d %v", res.StatusCode, m)
+	}
+	// The card URL must follow the bind resolved from the internal network
+	// address, not the LAN fallback, or it would point somewhere dsh does not
+	// listen.
+	if m["url"] != "http://127.0.0.1:8000/" {
+		t.Fatalf("deepseek url = %v, want http://127.0.0.1:8000/", m["url"])
 	}
 }
 

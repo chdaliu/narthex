@@ -58,6 +58,36 @@ func TestIsPrivateV4(t *testing.T) {
 	}
 }
 
+func TestHostOf(t *testing.T) {
+	cases := []struct{ in, want string }{
+		{"", ""},
+		{"10.0.0.5", "10.0.0.5"},
+		{"10.0.0.5:9090", "10.0.0.5"},
+		{"  http://10.0.0.5:9090/  ", "10.0.0.5"},
+		{"https://[fd7a::1]:9090/panel", "fd7a::1"},
+		{"[fd7a::1]:9090", "fd7a::1"},
+		{"fd7a::1", "fd7a::1"},
+		{"example.com", "example.com"},
+		{"user@example.com:9090", "example.com"},
+	}
+	for _, c := range cases {
+		if got := HostOf(c.in); got != c.want {
+			t.Errorf("HostOf(%q) = %q, want %q", c.in, got, c.want)
+		}
+	}
+}
+
+func TestIsLocalIP(t *testing.T) {
+	if !IsLocalIP("127.0.0.1") || !IsLocalIP("::1") {
+		t.Fatal("loopback must count as local")
+	}
+	for _, s := range []string{"8.8.8.8", "not-an-ip", "", "0.0.0.0"} {
+		if IsLocalIP(s) {
+			t.Errorf("IsLocalIP(%q) = true, want false", s)
+		}
+	}
+}
+
 func TestLANIPv4sNoLoopback(t *testing.T) {
 	for _, s := range LANIPv4s() {
 		ip := net.ParseIP(s)

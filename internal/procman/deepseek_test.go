@@ -7,7 +7,58 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"narthex/internal/netutil"
+	"narthex/internal/store"
 )
+
+func TestDeepseekBindHost(t *testing.T) {
+	cases := []struct {
+		name       string
+		configured string
+		internal   string
+		want       string
+	}{
+		{"explicit host wins", "10.0.0.5", "127.0.0.1:9090", "10.0.0.5"},
+		{"internal address with port", "0.0.0.0", "127.0.0.1:9090", "127.0.0.1"},
+		{"internal bare address", "", "127.0.0.1", "127.0.0.1"},
+		{"internal full URL", "", "http://127.0.0.1:9090/panel", "127.0.0.1"},
+	}
+	for _, c := range cases {
+		if got := DeepseekBindHost(c.configured, c.internal); got != c.want {
+			t.Errorf("%s: DeepseekBindHost(%q, %q) = %q, want %q", c.name, c.configured, c.internal, got, c.want)
+		}
+	}
+
+	// An internal address that is a hostname or that no interface owns cannot
+	// be bound; the LAN/loopback fallback applies instead of a dead bind.
+	for _, internal := range []string{"203.0.113.9:9090", "dsh.example.com:443"} {
+		got := DeepseekBindHost("0.0.0.0", internal)
+		if got == "203.0.113.9" || got == "dsh.example.com" {
+			t.Fatalf("bind host for unbindable internal address %q = %q", internal, got)
+		}
+		if !netutil.IsLocalIP(got) {
+			t.Fatalf("fallback bind host %q is not a local interface address", got)
+		}
+	}
+}
+
+func TestManagerInternalAddress(t *testing.T) {
+	m := &Manager{}
+	m.SetInternalAddress("127.0.0.1:9090")
+	if got := m.internalAddressValue(); got != "127.0.0.1:9090" {
+		t.Fatalf("internalAddressValue = %q", got)
+	}
+	// The deepseek health probe must dial the interface dsh actually binds.
+	if got := m.healthHost(store.KindDeepseek); got != "127.0.0.1" {
+		t.Fatalf("healthHost = %q, want the internal address host", got)
+	}
+	// An explicit bind still wins over the internal address.
+	m.DeepseekHostname = "10.0.0.5"
+	if got := m.healthHost(store.KindDeepseek); got != "10.0.0.5" {
+		t.Fatalf("healthHost with explicit host = %q", got)
+	}
+}
 
 func TestDeepseekArgs(t *testing.T) {
 	got := deepseekArgs(4931, "/tmp/dsh.patch.yml", "127.0.0.1")

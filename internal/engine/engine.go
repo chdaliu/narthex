@@ -238,6 +238,7 @@ func Start(opts Options) (*Engine, error) {
 	backend.VscodeMachineSettingsFile = ResolveFromDir(dir, cfg.Vscode.MachineSettingsFile)
 	backend.VscodiumMachineSettingsFile = ResolveFromDir(dir, cfg.Vscodium.MachineSettingsFile)
 	backend.DeepseekHostname = cfg.Deepseek.Hostname
+	backend.SetInternalAddress(cfg.InternalAddress)
 	backend.DeepseekPortRange = cfg.Deepseek.PortRange
 	backend.CustomHostname = cfg.Custom.Hostname
 	backend.CustomPortRange = cfg.Custom.PortRange

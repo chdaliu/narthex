@@ -34,3 +34,11 @@ type Backend interface {
 	// Status reports the live state of the instance.
 	Status(kind string, pid, port int) Status
 }
+
+// InternalAddresser is implemented by backends whose launch host depends on
+// the dashboard's internal network address. DeepSeek Harness needs it
+// because dsh refuses to bind a wildcard: the card's next start binds that
+// address when it belongs to a local interface.
+type InternalAddresser interface {
+	SetInternalAddress(addr string)
+}

@@ -165,8 +165,10 @@ type VscodiumConfig struct {
 // DeepseekConfig controls how the DeepSeek Harness web UI is spawned.
 type DeepseekConfig struct {
 	// Hostname is the interface dsh binds. dsh rejects wildcards, so a
-	// wildcard default is resolved to a concrete LAN IPv4 at launch; set a
-	// specific IP to override. The card URL carries the per-process token.
+	// wildcard default is resolved to the configured internal network
+	// address when that is a local interface IP, else to a concrete LAN
+	// IPv4 at launch; set a specific IP to override. The card URL carries
+	// the per-process token.
 	Hostname string `json:"hostname"`
 	// PortRange is the range a free port is picked from for the dsh web
 	// server.
@@ -224,7 +226,10 @@ type Config struct {
 	UsernameEnc string `json:"usernameEnc"`
 	// InternalAddress is the host (IP or hostname) other devices use to
 	// reach the managed services. When set, card "open" URLs use it
-	// instead of the visitor's request host; it may include a port.
+	// instead of the visitor's request host; it may include a port. When it
+	// is an IP owned by a local interface (e.g. a Tailscale tailnet
+	// address), DeepSeek Harness binds it too, because dsh cannot listen on
+	// a wildcard.
 	InternalAddress string `json:"internalAddress,omitempty"`
 }
 

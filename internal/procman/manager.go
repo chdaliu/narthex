@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sync"
 	"syscall"
 	"time"
 
@@ -81,8 +82,16 @@ type Manager struct {
 	// DeepseekHostname is the concrete interface dsh binds (wildcards are
 	// rejected by dsh).
 	DeepseekHostname string
+	// internalAddress is the dashboard's configured networking address
+	// (host, optionally with a port): the address other devices use to
+	// reach this machine, e.g. a Tailscale tailnet IP. dsh binds it when it
+	// is an IP assigned to a local interface and DeepseekHostname is not
+	// set, so the card stays reachable from the same network. Guarded by
+	// internalMu because Settings can change it while cards start and poll.
+	internalMu      sync.RWMutex
+	internalAddress string
 	// DeepseekPortRange is the range a free port is picked from for the
-	// DeepSeek Harness web server (always bound to loopback).
+	// DeepSeek Harness web server.
 	DeepseekPortRange [2]int
 	// CustomHostname is the listen address proposed to custom apps via the
 	// {host} placeholder when the card opens directly.
@@ -162,7 +171,7 @@ func (m *Manager) Status(kind string, pid, port int) Status {
 
 func (m *Manager) healthHost(kind string) string {
 	if kind == store.KindDeepseek {
-		return DeepseekBindHost(m.DeepseekHostname)
+		return DeepseekBindHost(m.DeepseekHostname, m.internalAddressValue())
 	}
 	host := ""
 	switch kind {
@@ -185,6 +194,22 @@ func (m *Manager) healthHost(kind string) string {
 		return "127.0.0.1"
 	}
 	return host
+}
+
+// SetInternalAddress records the dashboard's internal network address. It
+// takes effect on the next DeepSeek Harness start, so changing Settings does
+// not require restarting narthex itself.
+func (m *Manager) SetInternalAddress(addr string) {
+	m.internalMu.Lock()
+	m.internalAddress = addr
+	m.internalMu.Unlock()
+}
+
+// internalAddressValue returns the current internal network address.
+func (m *Manager) internalAddressValue() string {
+	m.internalMu.RLock()
+	defer m.internalMu.RUnlock()
+	return m.internalAddress
 }
 
 // Stop terminates the process group: SIGTERM, then SIGKILL after a grace

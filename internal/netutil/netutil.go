@@ -5,6 +5,7 @@ package netutil
 import (
 	"net"
 	"sort"
+	"strings"
 )
 
 // LANIPv4s returns the IPv4 addresses of up, non-loopback interfaces.
@@ -38,6 +39,52 @@ func LANIPv4s() []string {
 		}
 	}
 	return sortLANIPv4s(raw)
+}
+
+// HostOf reduces a connection address to its bare host: it drops a URL
+// scheme, credentials, path, query and port, and unwraps IPv6 brackets. A
+// bare host is returned unchanged, so callers can accept "10.0.0.5",
+// "10.0.0.5:9090", "https://[fd7a::1]:9090/" and "example.com" alike.
+func HostOf(addr string) string {
+	s := strings.TrimSpace(addr)
+	if s == "" {
+		return ""
+	}
+	if i := strings.Index(s, "://"); i >= 0 {
+		s = s[i+3:]
+	}
+	if i := strings.IndexAny(s, "/?#"); i >= 0 {
+		s = s[:i]
+	}
+	if i := strings.LastIndex(s, "@"); i >= 0 {
+		s = s[i+1:]
+	}
+	if h, _, err := net.SplitHostPort(s); err == nil {
+		return strings.Trim(h, "[]")
+	}
+	return strings.Trim(s, "[]")
+}
+
+// IsLocalIP reports whether host is an IP address assigned to one of this
+// machine's interfaces. Unlike LANIPv4s it counts every interface, including
+// loopback and point-to-point links (a VPN/mesh tunnel such as Tailscale's
+// utun), because those are bindable even though they are not advertised as
+// LAN addresses.
+func IsLocalIP(host string) bool {
+	ip := net.ParseIP(strings.Trim(host, "[]"))
+	if ip == nil {
+		return false
+	}
+	addrs, err := net.InterfaceAddrs()
+	if err != nil {
+		return false
+	}
+	for _, a := range addrs {
+		if ipnet, ok := a.(*net.IPNet); ok && ipnet.IP.Equal(ip) {
+			return true
+		}
+	}
+	return false
 }
 
 // usableLANIPv4 reports whether ip is an address another device could use

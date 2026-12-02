@@ -346,7 +346,7 @@ func (s *Service) launchFor(c store.Card) *store.LaunchConfig {
 		l.Command = "serve-web --host {host} --port {port} --connection-token …"
 	case store.KindDeepseek:
 		l.Exec = "dsh"
-		l.Command = fmt.Sprintf("web --host %s --port {port} --no-open", procman.DeepseekBindHost(s.Config.Deepseek.Hostname))
+		l.Command = fmt.Sprintf("web --host %s --port {port} --no-open", procman.DeepseekBindHost(s.Config.Deepseek.Hostname, s.Config.InternalAddress))
 	}
 	return l
 }
@@ -405,9 +405,10 @@ func (s *Service) instanceURL(reqHost string, card store.Card) string {
 		return u.String()
 	}
 	if kind == store.KindDeepseek {
-		// dsh cannot bind a wildcard; use the concrete interface it binds so
-		// the card URL is reachable from other devices.
-		base = fmt.Sprintf("http://%s:%d/", procman.DeepseekBindHost(s.Config.Deepseek.Hostname), port)
+		// dsh cannot bind a wildcard; use the concrete interface it binds (the
+		// internal network address when it is a local interface, else the LAN
+		// address) so the card URL is reachable from other devices.
+		base = fmt.Sprintf("http://%s:%d/", procman.DeepseekBindHost(s.Config.Deepseek.Hostname, s.Config.InternalAddress), port)
 		if token := s.deepseekTokenLocked(card); token != "" {
 			u, err := url.Parse(base)
 			if err != nil {
@@ -450,17 +451,14 @@ func (s *Service) baseURL(reqHost, kind string, port int) string {
 }
 
 // baseURLForHost is baseURL with an already resolved visitor-facing host.
+// The link keeps the app's own port: Narthex does not proxy app traffic, so
+// a port typed into the internal network address (the dashboard's 9090, for
+// example) must not leak into app links. Only the host part is taken.
 func (s *Service) baseURLForHost(reqHost, host string, port int) string {
-	if addr := strings.TrimSpace(s.Config.InternalAddress); addr != "" {
-		addr = strings.TrimPrefix(addr, "http://")
-		addr = strings.TrimPrefix(addr, "https://")
-		addr = strings.TrimSuffix(addr, "/")
-		if _, _, err := net.SplitHostPort(addr); err == nil {
-			return "http://" + addr + "/"
-		}
-		return fmt.Sprintf("http://%s:%d/", addr, port)
+	if h := netutil.HostOf(s.Config.InternalAddress); h != "" {
+		host = h
 	}
-	return fmt.Sprintf("http://%s:%d/", host, port)
+	return fmt.Sprintf("http://%s/", net.JoinHostPort(host, strconv.Itoa(port)))
 }
 
 // codeToken returns the connection token of the VS Code-family kinds. It
@@ -775,6 +773,11 @@ func (s *Service) HandleSettings(w http.ResponseWriter, r *http.Request) {
 	if err := store.SaveConfig(filepath.Join(s.Dir, store.ConfigFile), s.Config); err != nil {
 		s.writeError(w, http.StatusInternalServerError, "err.saveFailed", err.Error())
 		return
+	}
+	// The DeepSeek Harness bind follows the internal address; push it so a
+	// restarted card picks the new one up without restarting narthex.
+	if setter, ok := s.Backend.(procman.InternalAddresser); ok {
+		setter.SetInternalAddress(s.Config.InternalAddress)
 	}
 	WriteJSON(w, http.StatusOK, map[string]any{
 		"language":        s.Config.Language,
