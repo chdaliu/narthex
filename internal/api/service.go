@@ -894,10 +894,13 @@ func (s *Service) baseURLForHost(reqHost, host string, port int) string {
 		addr = strings.TrimPrefix(addr, "http://")
 		addr = strings.TrimPrefix(addr, "https://")
 		addr = strings.TrimSuffix(addr, "/")
-		if _, _, err := net.SplitHostPort(addr); err == nil {
-			return "http://" + addr + "/"
+		if h, _, err := net.SplitHostPort(addr); err == nil {
+			// Only the host is taken from the internal address: the port
+			// belongs to the caller (the card's own port or its gateway), and
+			// keeping the typed one sent every card to the dashboard's port.
+			addr = h
 		}
-		return fmt.Sprintf("http://%s:%d/", addr, port)
+		return fmt.Sprintf("http://%s:%d/", strings.Trim(addr, "[]"), port)
 	}
 	return fmt.Sprintf("http://%s:%d/", host, port)
 }

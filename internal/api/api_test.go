@@ -1239,13 +1239,14 @@ func TestInternalAddress(t *testing.T) {
 		t.Fatalf("url with internal address = %v", url)
 	}
 
-	// An address that carries its own port is used verbatim.
+	// A port typed into the internal address is ignored: the card keeps its
+	// own port, otherwise every card would open the dashboard's port.
 	res, _ = doReq(t, "POST", env.base+"/api/settings", cookie, map[string]any{"internalAddress": "10.0.0.5:8080"})
 	if res.StatusCode != http.StatusOK {
 		t.Fatalf("set internal address with port = %d", res.StatusCode)
 	}
 	url = getCards("192.168.1.5:9090")["cards"].([]any)[0].(map[string]any)["url"]
-	if url != "http://10.0.0.5:8080/" {
+	if url != "http://10.0.0.5:8000/" {
 		t.Fatalf("url with internal address port = %v", url)
 	}
 
