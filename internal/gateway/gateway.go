@@ -201,9 +201,19 @@ func cookieValue(r *http.Request) string {
 }
 
 // dashboardURL points the browser back at the narthex dashboard (and its
-// login page). It honors the configured internal address, else the request
-// host, following the same rules as the card "Open" URLs.
+// login page) on the host the request came from. Keeping the visitor on the
+// host they used matters: the session cookie is host-scoped, so bouncing a LAN
+// or tunnel visitor to the configured internal address would drop the cookie
+// and loop them through the login page. The internal address is only a
+// fallback for requests that carry no Host.
 func dashboardURL(r *http.Request, cfg *store.Config) string {
+	host := r.Host
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	if host = strings.Trim(host, "[]"); host != "" {
+		return "http://" + net.JoinHostPort(host, strconv.Itoa(cfg.Port)) + "/"
+	}
 	if addr := strings.TrimSpace(cfg.InternalAddress); addr != "" {
 		addr = strings.TrimPrefix(addr, "http://")
 		addr = strings.TrimPrefix(addr, "https://")
@@ -213,12 +223,5 @@ func dashboardURL(r *http.Request, cfg *store.Config) string {
 		}
 		return "http://" + net.JoinHostPort(addr, strconv.Itoa(cfg.Port)) + "/"
 	}
-	host := r.Host
-	if h, _, err := net.SplitHostPort(host); err == nil {
-		host = h
-	}
-	if host == "" {
-		host = "127.0.0.1"
-	}
-	return "http://" + net.JoinHostPort(host, strconv.Itoa(cfg.Port)) + "/"
+	return "http://" + net.JoinHostPort("127.0.0.1", strconv.Itoa(cfg.Port)) + "/"
 }

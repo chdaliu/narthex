@@ -59,17 +59,38 @@ func TestGatewayRedirectsUnauthenticated(t *testing.T) {
 	}
 }
 
-func TestGatewayRedirectHonorsInternalAddress(t *testing.T) {
+func TestGatewayRedirectStaysOnRequestHost(t *testing.T) {
 	cfg := testConfig()
 	cfg.InternalAddress = "10.0.0.5"
 	h := gateway.Handler(cfg, func() i18n.Lang { return i18n.EN },
 		func() (gateway.Target, bool) { return gateway.Target{}, false })
 
-	res := doGet(t, h, "", "192.168.1.9:5199")
+	// The visitor keeps the host they used: the session cookie is host-scoped,
+	// so a LAN or tunnel visitor must not be bounced to another network.
+	res := doGet(t, h, "", "192.168.1.9:26102")
 	if res.StatusCode != http.StatusFound {
 		t.Fatalf("status = %d, want 302", res.StatusCode)
 	}
-	if loc := res.Header.Get("Location"); loc != "http://10.0.0.5:9090/" {
+	if loc := res.Header.Get("Location"); loc != "http://192.168.1.9:9090/" {
+		t.Fatalf("redirect = %q", loc)
+	}
+}
+
+func TestGatewayRedirectFallsBackToInternalAddress(t *testing.T) {
+	cfg := testConfig()
+	cfg.InternalAddress = "10.0.0.5"
+	h := gateway.Handler(cfg, func() i18n.Lang { return i18n.EN },
+		func() (gateway.Target, bool) { return gateway.Target{}, false })
+
+	req := httptest.NewRequest("GET", "http://placeholder/", nil)
+	req.Host = ""
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusFound {
+		t.Fatalf("status = %d, want 302", rec.Code)
+	}
+	if loc := rec.Header().Get("Location"); loc != "http://10.0.0.5:9090/" {
 		t.Fatalf("redirect = %q", loc)
 	}
 }
