@@ -242,6 +242,11 @@ type CardView struct {
 	// only set for opencode cards.
 	Username string `json:"username,omitempty"`
 	Password string `json:"password,omitempty"`
+	// Listen is the concrete host:port the process bound, when that can
+	// differ from the advertised URL. DeepSeek Harness needs it: dsh refuses
+	// wildcards, so it may listen on loopback while the card URL carries the
+	// configured internal network address.
+	Listen string `json:"listen,omitempty"`
 	// Installing reports an in-flight install command for a custom card.
 	Installing bool `json:"installing,omitempty"`
 	// InstallError is the localized/raw error of the last failed install.
@@ -303,6 +308,12 @@ func (s *Service) view(c store.Card, reqHost string) CardView {
 		v.URL = s.instanceURL(reqHost, c)
 		if c.Kind == store.KindOpencode {
 			v.APIURL = s.directURL(reqHost, c.Kind, c.Port)
+		}
+		if c.Kind == store.KindDeepseek {
+			// Report the real bind so a URL that goes through a tunnel is
+			// never confused with what dsh listened on.
+			bind := procman.DeepseekBindHost(s.Config.Deepseek.Hostname, s.Config.InternalAddress)
+			v.Listen = net.JoinHostPort(bind, strconv.Itoa(c.Port))
 		}
 	}
 	return v
@@ -405,10 +416,16 @@ func (s *Service) instanceURL(reqHost string, card store.Card) string {
 		return u.String()
 	}
 	if kind == store.KindDeepseek {
-		// dsh cannot bind a wildcard; use the concrete interface it binds (the
-		// internal network address when it is a local interface, else the LAN
-		// address) so the card URL is reachable from other devices.
-		base = fmt.Sprintf("http://%s:%d/", procman.DeepseekBindHost(s.Config.Deepseek.Hostname, s.Config.InternalAddress), port)
+		// dsh cannot bind a wildcard, so the listen address is a concrete
+		// interface (see DeepseekBindHost). The link follows the configured
+		// internal network address whenever there is one, because that is the
+		// address the user asked other devices to use; the card's Listen field
+		// reports where dsh actually bound.
+		host := procman.DeepseekBindHost(s.Config.Deepseek.Hostname, s.Config.InternalAddress)
+		if h := netutil.HostOf(s.Config.InternalAddress); h != "" {
+			host = h
+		}
+		base = fmt.Sprintf("http://%s/", net.JoinHostPort(host, strconv.Itoa(port)))
 		if token := s.deepseekTokenLocked(card); token != "" {
 			u, err := url.Parse(base)
 			if err != nil {

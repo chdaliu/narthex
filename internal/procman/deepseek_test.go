@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"narthex/internal/netutil"
 	"narthex/internal/store"
 )
 
@@ -31,14 +30,11 @@ func TestDeepseekBindHost(t *testing.T) {
 	}
 
 	// An internal address that is a hostname or that no interface owns cannot
-	// be bound; the LAN/loopback fallback applies instead of a dead bind.
+	// be bound. dsh still advertises it, but listens on loopback, where a
+	// userspace tunnel forwards inbound tailnet traffic.
 	for _, internal := range []string{"203.0.113.9:9090", "dsh.example.com:443"} {
-		got := DeepseekBindHost("0.0.0.0", internal)
-		if got == "203.0.113.9" || got == "dsh.example.com" {
-			t.Fatalf("bind host for unbindable internal address %q = %q", internal, got)
-		}
-		if !netutil.IsLocalIP(got) {
-			t.Fatalf("fallback bind host %q is not a local interface address", got)
+		if got := DeepseekBindHost("0.0.0.0", internal); got != "127.0.0.1" {
+			t.Fatalf("bind host for unbindable internal address %q = %q, want loopback", internal, got)
 		}
 	}
 }

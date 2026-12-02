@@ -701,6 +701,9 @@ function detailRows(card) {
   if (card.url) {
     rows.push(`<div class="detail-row"><span class="detail-label">${t("card.addressLabel")}</span><span class="detail-value"><a class="detail-link" href="${esc(card.url)}" target="_blank" rel="noopener">${esc(card.url)}</a></span></div>`);
   }
+  if (card.listen) {
+    rows.push(`<div class="detail-row"><span class="detail-label">${t("card.listenLabel")}</span><span class="detail-value"><code>${esc(card.listen)}</code></span></div>`);
+  }
   return rows.join("");
 }
 

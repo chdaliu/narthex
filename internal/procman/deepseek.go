@@ -71,21 +71,29 @@ func writeDeepseekPatch(dir string) (string, error) {
 }
 
 // DeepseekBindHost resolves the concrete interface for dsh. dsh rejects
-// wildcards, so an explicit hostname wins; otherwise the configured
-// networking address (the dashboard's "internal network address", e.g. a
-// Tailscale 100.x tailnet IP) is used when it is an IP assigned to a local
-// interface; otherwise the first LAN IPv4 provides external access, falling
-// back to loopback when the machine has no LAN address.
+// wildcards (it answers `--host 0.0.0.0 ... is not supported`), so the bind
+// must name one concrete address:
 //
-// An internal address that is a hostname, or that is not currently bound to
-// an interface, is ignored: dsh cannot listen on either, and binding an
-// absent address would make the card unreachable.
+//  1. an explicit DeepseekHostname wins;
+//  2. the configured networking address (the dashboard's "internal network
+//     address") is bound when it is an IP assigned to a local interface — a
+//     kernel-level tunnel such as native Tailscale, or the LAN address;
+//  3. a configured address that no interface owns is still honored as the
+//     card URL, but the process binds loopback: dsh cannot listen on an
+//     absent address, and loopback is where a userspace tunnel (Tailscale
+//     inside a packet tunnel, for example) hands inbound tailnet traffic;
+//  4. without a networking address the first LAN IPv4 keeps the card
+//     reachable from other devices;
+//  5. otherwise loopback.
 func DeepseekBindHost(configured, internalAddress string) string {
 	if configured != "" && configured != "0.0.0.0" && configured != "::" && configured != "*" {
 		return configured
 	}
-	if host := netutil.HostOf(internalAddress); host != "" && netutil.IsLocalIP(host) {
-		return host
+	if host := netutil.HostOf(internalAddress); host != "" {
+		if netutil.IsLocalIP(host) {
+			return host
+		}
+		return "127.0.0.1"
 	}
 	if ips := netutil.LANIPv4s(); len(ips) > 0 {
 		return ips[0]

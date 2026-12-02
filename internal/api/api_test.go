@@ -1844,6 +1844,29 @@ func TestDeepseekCardBindsInternalAddress(t *testing.T) {
 	}
 }
 
+func TestDeepseekCardAdvertisesInternalAddress(t *testing.T) {
+	// An address no local interface owns still drives the card link: the user
+	// asked other devices to use it. dsh cannot bind it, so it listens on
+	// loopback and the card reports that separately.
+	env := newTestEnvFull(t, func(c *store.Config) {
+		c.InternalAddress = "100.79.22.75:9090"
+	}, deepseekInstalled)
+	cookie := loginCookie(t, env.base, testPassword)
+
+	_, m := doReq(t, "POST", env.base+"/api/cards", cookie, map[string]string{"kind": "deepseek"})
+	id := cardID(t, m)
+	res, m := doReq(t, "POST", env.base+"/api/cards/"+id+"/start", cookie, nil)
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("start deepseek = %d %v", res.StatusCode, m)
+	}
+	if m["url"] != "http://100.79.22.75:8000/" {
+		t.Fatalf("deepseek url = %v, want the configured internal address", m["url"])
+	}
+	if m["listen"] != "127.0.0.1:8000" {
+		t.Fatalf("deepseek listen = %v, want loopback", m["listen"])
+	}
+}
+
 func TestMetaAppsIncludesNewKinds(t *testing.T) {
 	root := t.TempDir()
 	booksDir := filepath.Join(root, "books")
