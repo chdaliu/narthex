@@ -49,7 +49,7 @@ func prepareDeepseek(m *Manager, spec StartSpec) (PreparedLaunch, error) {
 	if err != nil {
 		return PreparedLaunch{}, err
 	}
-	host := DeepseekBindHost(m.DeepseekHostname, m.internalAddressValue())
+	host := DeepseekBindHost(m.DeepseekHostname, m.internalAddressValue(), m.DeepseekProxied)
 	return PreparedLaunch{Path: bin, Args: deepseekArgs(port, patchPath, host), Dir: spec.Dir, Port: port}, nil
 }
 
@@ -85,7 +85,11 @@ func writeDeepseekPatch(dir string) (string, error) {
 //  4. without a networking address the first LAN IPv4 keeps the card
 //     reachable from other devices;
 //  5. otherwise loopback.
-func DeepseekBindHost(configured, internalAddress string) string {
+func DeepseekBindHost(configured, internalAddress string, proxied bool) string {
+	if proxied {
+		// A gateway owns the wildcard listener; dsh stays on loopback.
+		return "127.0.0.1"
+	}
 	if configured != "" && configured != "0.0.0.0" && configured != "::" && configured != "*" {
 		return configured
 	}

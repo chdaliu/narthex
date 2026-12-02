@@ -163,6 +163,26 @@ autostart 參數:
 		ZHCN: "保存配置: %v",
 		ZHTW: "儲存設定失敗: %v",
 	},
+	"err.deepseekGatewayUnavailable": {
+		EN:   "DeepSeek Harness is not running",
+		ZHCN: "DeepSeek Harness 未运行",
+		ZHTW: "DeepSeek Harness 未執行",
+	},
+	"gateway.deepseekStoppedTitle": {
+		EN:   "DeepSeek Harness is not running",
+		ZHCN: "DeepSeek Harness 未运行",
+		ZHTW: "DeepSeek Harness 未執行",
+	},
+	"gateway.deepseekStoppedBody": {
+		EN:   "The DeepSeek Harness service has stopped. Returning to the Narthex dashboard...",
+		ZHCN: "DeepSeek Harness 服务已停止,正在返回 Narthex 面板...",
+		ZHTW: "DeepSeek Harness 服務已停止,正在返回 Narthex 面板...",
+	},
+	"gateway.backToDashboard": {
+		EN:   "Back to dashboard",
+		ZHCN: "返回面板",
+		ZHTW: "返回面板",
+	},
 	"err.readPassword": {
 		EN:   "failed to read password (try --random): %v",
 		ZHCN: "读取密码失败(可尝试 --random): %v",

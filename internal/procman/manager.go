@@ -90,6 +90,9 @@ type Manager struct {
 	// internalMu because Settings can change it while cards start and poll.
 	internalMu      sync.RWMutex
 	internalAddress string
+	// DeepseekProxied reports that a gateway fronts dsh, so the process binds
+	// loopback and the gateway owns the wildcard listener.
+	DeepseekProxied bool
 	// DeepseekPortRange is the range a free port is picked from for the
 	// DeepSeek Harness web server.
 	DeepseekPortRange [2]int
@@ -171,7 +174,7 @@ func (m *Manager) Status(kind string, pid, port int) Status {
 
 func (m *Manager) healthHost(kind string) string {
 	if kind == store.KindDeepseek {
-		return DeepseekBindHost(m.DeepseekHostname, m.internalAddressValue())
+		return DeepseekBindHost(m.DeepseekHostname, m.internalAddressValue(), m.DeepseekProxied)
 	}
 	host := ""
 	switch kind {

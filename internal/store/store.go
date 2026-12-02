@@ -173,6 +173,15 @@ type DeepseekConfig struct {
 	// PortRange is the range a free port is picked from for the dsh web
 	// server.
 	PortRange [2]int `json:"portRange"`
+	// Proxy fronts dsh behind a wildcard listener bound to the dashboard's
+	// listen address. dsh cannot bind 0.0.0.0 and refuses requests whose
+	// Origin does not match the Host it sees, so a plain relay is not enough:
+	// the proxy rewrites Host, drops Origin and injects the launch token. The
+	// card URL then uses that listener's port, which makes dsh reachable from
+	// the LAN, a mesh tunnel or a port forward.
+	Proxy bool `json:"proxy,omitempty"`
+	// ProxyPort is the preferred port of that listener; 0 picks a free port.
+	ProxyPort int `json:"proxyPort,omitempty"`
 }
 
 // CustomConfig controls user-defined custom cards.

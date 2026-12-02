@@ -16,6 +16,7 @@ import (
 
 	"narthex/internal/auth"
 	"narthex/internal/autostart"
+	"narthex/internal/gateway"
 	"narthex/internal/i18n"
 	"narthex/internal/netutil"
 	"narthex/internal/procman"
@@ -31,7 +32,12 @@ type Service struct {
 	Config  *store.Config
 	State   *store.State
 	Backend procman.Backend
-	Limiter *auth.RateLimiter
+	// dsGateway fronts dsh on a wildcard listener when Deepseek.Proxy is on:
+	// dsh cannot bind one and rejects requests whose Origin does not match its
+	// Host. The listener lives for the serve lifetime and resolves the running
+	// card per request.
+	dsGateway gateway.Server
+	Limiter   *auth.RateLimiter
 	// ComfyUIAppDir returns the Comfy Desktop.app bundle directory, or ""
 	// when the desktop app is not installed. Defaults to
 	// procman.DetectComfyUIApp; overridable in tests.
@@ -179,10 +185,47 @@ func (s *Service) Lang() i18n.Lang {
 	return s.lang()
 }
 
-// Shutdown releases in-flight install/update runs.
+// StartDeepseekGateway binds the optional DeepSeek Harness gateway. dsh
+// cannot bind a wildcard, and this listener gives the card one entry point
+// that answers on every interface (LAN, mesh tunnel, port forward) while
+// rewriting the browser-trust headers dsh requires. It is a no-op when
+// deepseek.proxy is off; the listener lives for the serve lifetime and
+// resolves the running card per request, so starting and stopping the card
+// needs no extra bookkeeping.
+func (s *Service) StartDeepseekGateway() error {
+	if !s.Config.Deepseek.Proxy {
+		return nil
+	}
+	handler := gateway.DeepseekHandler(s.Config, s.Lang, s.deepseekGatewayTarget)
+	_, err := s.dsGateway.Start(s.Config.Hostname, s.Config.Deepseek.ProxyPort, handler)
+	return err
+}
+
+// deepseekGatewayTarget resolves the running dsh web server and its launch
+// token for the gateway. ok is false when no card is running.
+func (s *Service) deepseekGatewayTarget() (gateway.DeepseekTarget, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, c := range s.State.Cards {
+		if c.Kind != store.KindDeepseek || c.Port <= 0 {
+			continue
+		}
+		if !s.Backend.Status(c.Kind, c.PID, c.Port).Alive {
+			continue
+		}
+		return gateway.DeepseekTarget{
+			Addr:  net.JoinHostPort("127.0.0.1", strconv.Itoa(c.Port)),
+			Token: s.deepseekTokenLocked(c),
+		}, true
+	}
+	return gateway.DeepseekTarget{}, false
+}
+
+// Shutdown releases in-flight install/update runs and the dsh gateway.
 func (s *Service) Shutdown() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.dsGateway.Stop()
 	for _, r := range s.installs {
 		if r.running && r.cancel != nil {
 			r.cancel()
@@ -312,7 +355,7 @@ func (s *Service) view(c store.Card, reqHost string) CardView {
 		if c.Kind == store.KindDeepseek {
 			// Report the real bind so a URL that goes through a tunnel is
 			// never confused with what dsh listened on.
-			bind := procman.DeepseekBindHost(s.Config.Deepseek.Hostname, s.Config.InternalAddress)
+			bind := procman.DeepseekBindHost(s.Config.Deepseek.Hostname, s.Config.InternalAddress, s.Config.Deepseek.Proxy)
 			v.Listen = net.JoinHostPort(bind, strconv.Itoa(c.Port))
 		}
 	}
@@ -357,7 +400,7 @@ func (s *Service) launchFor(c store.Card) *store.LaunchConfig {
 		l.Command = "serve-web --host {host} --port {port} --connection-token …"
 	case store.KindDeepseek:
 		l.Exec = "dsh"
-		l.Command = fmt.Sprintf("web --host %s --port {port} --no-open", procman.DeepseekBindHost(s.Config.Deepseek.Hostname, s.Config.InternalAddress))
+		l.Command = fmt.Sprintf("web --host %s --port {port} --no-open", procman.DeepseekBindHost(s.Config.Deepseek.Hostname, s.Config.InternalAddress, s.Config.Deepseek.Proxy))
 	}
 	return l
 }
@@ -416,12 +459,18 @@ func (s *Service) instanceURL(reqHost string, card store.Card) string {
 		return u.String()
 	}
 	if kind == store.KindDeepseek {
+		// With the gateway enabled dsh runs on loopback and the gateway owns
+		// the wildcard listener, so the card opens the gateway port (the token
+		// is injected server-side).
+		if gw := s.dsGateway.Port(); gw != 0 {
+			return s.baseURLForHost(reqHost, s.hostForListen(s.Config.Hostname, reqHost), gw)
+		}
 		// dsh cannot bind a wildcard, so the listen address is a concrete
 		// interface (see DeepseekBindHost). The link follows the configured
 		// internal network address whenever there is one, because that is the
 		// address the user asked other devices to use; the card's Listen field
 		// reports where dsh actually bound.
-		host := procman.DeepseekBindHost(s.Config.Deepseek.Hostname, s.Config.InternalAddress)
+		host := procman.DeepseekBindHost(s.Config.Deepseek.Hostname, s.Config.InternalAddress, s.Config.Deepseek.Proxy)
 		if h := netutil.HostOf(s.Config.InternalAddress); h != "" {
 			host = h
 		}

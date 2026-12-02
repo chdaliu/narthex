@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -1796,7 +1797,7 @@ func TestDeepseekCard(t *testing.T) {
 	if len(calls) != 1 || calls[0] != "deepseek|"+home+"|"+id {
 		t.Fatalf("deepseek start calls = %v", calls)
 	}
-	dsHost := procman.DeepseekBindHost("0.0.0.0", "")
+	dsHost := procman.DeepseekBindHost("0.0.0.0", "", false)
 	dsBase := "http://" + net.JoinHostPort(dsHost, "8000") + "/"
 	if m["url"] != dsBase {
 		t.Fatalf("deepseek direct url = %v, want %v", m["url"], dsBase)
@@ -1861,6 +1862,37 @@ func TestDeepseekCardAdvertisesInternalAddress(t *testing.T) {
 	}
 	if m["url"] != "http://100.79.22.75:8000/" {
 		t.Fatalf("deepseek url = %v, want the configured internal address", m["url"])
+	}
+	if m["listen"] != "127.0.0.1:8000" {
+		t.Fatalf("deepseek listen = %v, want loopback", m["listen"])
+	}
+}
+
+func TestDeepseekProxyCard(t *testing.T) {
+	gwPort := freePort(t)
+	env := newTestEnvFull(t, func(c *store.Config) {
+		c.InternalAddress = "100.79.22.75:9090"
+		c.Deepseek.Proxy = true
+		c.Deepseek.ProxyPort = gwPort
+	}, func(s *api.Service) {
+		deepseekInstalled(s)
+		if err := s.StartDeepseekGateway(); err != nil {
+			t.Fatalf("start dsh gateway: %v", err)
+		}
+	})
+	cookie := loginCookie(t, env.base, testPassword)
+
+	_, m := doReq(t, "POST", env.base+"/api/cards", cookie, map[string]string{"kind": "deepseek"})
+	id := cardID(t, m)
+	res, m := doReq(t, "POST", env.base+"/api/cards/"+id+"/start", cookie, nil)
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("start deepseek = %d %v", res.StatusCode, m)
+	}
+	// With the gateway on, the card opens the wildcard listener (using the
+	// configured internal address) and dsh itself stays on loopback.
+	want := "http://100.79.22.75:" + strconv.Itoa(gwPort) + "/"
+	if m["url"] != want {
+		t.Fatalf("deepseek url = %v, want %v", m["url"], want)
 	}
 	if m["listen"] != "127.0.0.1:8000" {
 		t.Fatalf("deepseek listen = %v, want loopback", m["listen"])

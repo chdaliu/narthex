@@ -16,16 +16,18 @@ func TestDeepseekBindHost(t *testing.T) {
 		name       string
 		configured string
 		internal   string
+		proxied    bool
 		want       string
 	}{
-		{"explicit host wins", "10.0.0.5", "127.0.0.1:9090", "10.0.0.5"},
-		{"internal address with port", "0.0.0.0", "127.0.0.1:9090", "127.0.0.1"},
-		{"internal bare address", "", "127.0.0.1", "127.0.0.1"},
-		{"internal full URL", "", "http://127.0.0.1:9090/panel", "127.0.0.1"},
+		{"explicit host wins", "10.0.0.5", "127.0.0.1:9090", false, "10.0.0.5"},
+		{"internal address with port", "0.0.0.0", "127.0.0.1:9090", false, "127.0.0.1"},
+		{"internal bare address", "", "127.0.0.1", false, "127.0.0.1"},
+		{"internal full URL", "", "http://127.0.0.1:9090/panel", false, "127.0.0.1"},
+		{"gateway fronts dsh", "10.0.0.5", "100.79.22.75:9090", true, "127.0.0.1"},
 	}
 	for _, c := range cases {
-		if got := DeepseekBindHost(c.configured, c.internal); got != c.want {
-			t.Errorf("%s: DeepseekBindHost(%q, %q) = %q, want %q", c.name, c.configured, c.internal, got, c.want)
+		if got := DeepseekBindHost(c.configured, c.internal, c.proxied); got != c.want {
+			t.Errorf("%s: DeepseekBindHost(%q, %q, proxied=%v) = %q, want %q", c.name, c.configured, c.internal, c.proxied, got, c.want)
 		}
 	}
 
@@ -33,7 +35,7 @@ func TestDeepseekBindHost(t *testing.T) {
 	// be bound. dsh still advertises it, but listens on loopback, where a
 	// userspace tunnel forwards inbound tailnet traffic.
 	for _, internal := range []string{"203.0.113.9:9090", "dsh.example.com:443"} {
-		if got := DeepseekBindHost("0.0.0.0", internal); got != "127.0.0.1" {
+		if got := DeepseekBindHost("0.0.0.0", internal, false); got != "127.0.0.1" {
 			t.Fatalf("bind host for unbindable internal address %q = %q, want loopback", internal, got)
 		}
 	}

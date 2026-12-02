@@ -239,6 +239,7 @@ func Start(opts Options) (*Engine, error) {
 	backend.VscodiumMachineSettingsFile = ResolveFromDir(dir, cfg.Vscodium.MachineSettingsFile)
 	backend.DeepseekHostname = cfg.Deepseek.Hostname
 	backend.SetInternalAddress(cfg.InternalAddress)
+	backend.DeepseekProxied = cfg.Deepseek.Proxy
 	backend.DeepseekPortRange = cfg.Deepseek.PortRange
 	backend.CustomHostname = cfg.Custom.Hostname
 	backend.CustomPortRange = cfg.Custom.PortRange
@@ -253,6 +254,11 @@ func Start(opts Options) (*Engine, error) {
 	svc := api.NewService(dir, cfg, state, backend, username)
 	svc.Restart = opts.Restart
 	svc.AutostartDisabled = opts.DisableAutostart
+	if err := svc.StartDeepseekGateway(); err != nil {
+		// The gateway is optional: keep serving and let the card fall back to
+		// its direct URL instead of refusing to start.
+		fmt.Fprintf(os.Stderr, "narthex: DeepSeek Harness gateway: %v\n", err)
+	}
 	srv := server.New(cfg, svc)
 
 	info.DetectedApps = DetectedApps(cfg)
