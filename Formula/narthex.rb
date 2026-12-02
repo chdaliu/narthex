@@ -17,11 +17,11 @@ class Narthex < Formula
   # Linux bottles/tarballs.
   on_macos do
     if Hardware::CPU.arm?
-      url "https://github.com/chdaliu/narthex/releases/download/v0.6.0/narthex_0.6.0_darwin_arm64.tar.gz"
-      sha256 "fde10868a1d2f2d98e446cf3767046cc3e4e3c7434549048dc09496a5846f9c4"
+      url "https://github.com/chdaliu/narthex/releases/download/v0.6.1/narthex_0.6.1_darwin_arm64.tar.gz"
+      sha256 "9018b3b930a06f4fe59d495acdf397a83cabd1ff0ae789fc181cd66929fd148b"
     else
-      url "https://github.com/chdaliu/narthex/releases/download/v0.6.0/narthex_0.6.0_darwin_amd64.tar.gz"
-      sha256 "f67bb41eb6536159875c030f21d6da74f17a9a69f778ec2ba6240d6e54affdc3"
+      url "https://github.com/chdaliu/narthex/releases/download/v0.6.1/narthex_0.6.1_darwin_amd64.tar.gz"
+      sha256 "2d1a5a6cb560109850cb385cca97a83afbe12318ce5e25bcc94adb71652dd887"
     end
   end
 
